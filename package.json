@@ -1,0 +1,15 @@
+{
+  "name": "ai-fullstack",
+  "private": true,
+  "workspaces": [
+    "apps/web",
+    "packages/*"
+  ],
+  "scripts": {
+    "infra:up": "docker compose up -d",
+    "infra:down": "docker compose down",
+    "web:dev": "npm --workspace apps/web run dev",
+    "web:build": "npm --workspace apps/web run build",
+    "api:dev": "cd apps/api && .venv/bin/uvicorn app.main:app --reload --port 8000"
+  }
+}
