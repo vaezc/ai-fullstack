@@ -46,7 +46,26 @@ npm install
 npm run dev
 ```
 
-打开 `http://localhost:3000`，页面会自动请求 `http://localhost:8000/health` 并展示联调状态。
+打开 `http://localhost:3000`，页面会自动请求 `http://localhost:8000/health/ready` 并展示联调状态。
+
+## Day 2：AI 工作台底座与真实用户注册
+
+后端依赖安装后，在 `apps/api` 执行 `.venv/bin/alembic upgrade head` 创建业务表，再启动前后端。前端首页已构建为真正的 AI 对话与知识库工作台，全面使用 Vercel UI SDK（`@ui-sdk/react` / `@ui-sdk/core`）的 `Dialog`、`Drawer`、`Tabs`、`Switch`、`Field`、`Textarea`、`Avatar` 与 `ScrollArea` 组件；修改组件前请参考已安装的 `node_modules/@ui-sdk/react/docs/` 文档。
+
+在侧边栏或顶栏点击「注册账号」打开弹窗，填写昵称、邮箱与测试密码并提交，浏览器真实调用 `POST /users` 将记录写入 PostgreSQL。注册完成后，对话流会自动记录一条带「查看请求链路」入口的系统动态；点击即可唤出默认隐藏的右侧调试抽屉（或在左下角点击「链路调试」），查看 `GET /health/ready` 探活状态、`request_id`、SQL 模板与事务提交时间线（密码始终脱敏为 `[已隐藏]`）。重复邮箱返回 `409`；仅 `APP_ENV=development` 返回 `trace` 轨迹，非开发环境省略。
+
+数据库可独立核验（在仓库根目录，替换为响应中的实际 ID）：
+
+```bash
+docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+```sql
+SELECT id, email, display_name, is_active, created_at
+FROM users WHERE id = '响应中的用户 UUID';
+```
+
+验证命令：后端 `cd apps/api && .venv/bin/pytest`；前端 `npm --workspace apps/web test`、`npm --workspace apps/web run typecheck`、`npm run web:build`。当前没有独立 lint 脚本。
 
 ## 7 天演进路线
 
