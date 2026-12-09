@@ -1,0 +1,54 @@
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ROOT_ENV_FILE = Path(__file__).resolve().parents[4] / ".env"
+DEFAULT_DEV_JWT_SECRET = "dev-only-change-me-in-production-32bytes"
+
+
+class Settings(BaseSettings):
+    app_env: str = "development"
+    api_port: int = 8000
+    cors_origins: str = "http://localhost:3000"
+    database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/ai_fullstack"
+    db_echo: bool = False
+    redis_url: str = "redis://localhost:6379/0"
+    embedding_dim: int = 1536
+
+    jwt_secret: str = DEFAULT_DEV_JWT_SECRET
+    jwt_algorithm: str = "HS256"
+    jwt_expire_minutes: int = 60
+    auth_cookie_name: str = "access_token"
+    auth_cookie_secure: bool = False
+
+    rate_limit_enabled: bool = True
+    rate_limit_auth_requests: int = 10
+    rate_limit_auth_window_seconds: int = 60
+    rate_limit_api_requests: int = 60
+    rate_limit_api_window_seconds: int = 60
+
+    model_config = SettingsConfigDict(
+        env_file=ROOT_ENV_FILE,
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+
+def validate_security_settings(settings: Settings) -> None:
+    """Reject insecure default or short JWT secrets outside development."""
+    if settings.app_env != "development" and (
+        settings.jwt_secret == DEFAULT_DEV_JWT_SECRET or len(settings.jwt_secret) < 32
+    ):
+        raise RuntimeError(
+            "JWT_SECRET must be set to a strong secret (>= 32 chars) outside development."
+        )
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

@@ -20,7 +20,7 @@ import {
   TRACE_STAGE_LABELS,
   type HealthSnapshot,
   type RequestLogEntry,
-} from "./types";
+} from "@/lib/types";
 
 type DevInspectorDrawerProps = {
   open: boolean;

@@ -84,7 +84,7 @@ async def test_invalid_registration_never_echoes_password(registration_payload, 
 
 
 async def test_production_response_does_not_expose_trace(registration_payload, monkeypatch, caplog):
-    from app.config import get_settings
+    from app.core.config import get_settings
 
     monkeypatch.setattr(get_settings(), "app_env", "production")
     caplog.set_level(logging.INFO, logger="uvicorn.error")

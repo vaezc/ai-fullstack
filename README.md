@@ -67,6 +67,12 @@ FROM users WHERE id = '响应中的用户 UUID';
 
 验证命令：后端 `cd apps/api && .venv/bin/pytest`；前端 `npm --workspace apps/web test`、`npm --workspace apps/web run typecheck`、`npm run web:build`。当前没有独立 lint 脚本。
 
+## Day 3：JWT 鉴权、Redis 限流与 Token 用量统计
+
+- 鉴权采用 **`Authorization: Bearer` 优先 + `HttpOnly` Cookie（`SameSite=Lax`）** 方案，提供 `POST /auth/login`、`GET /auth/me`、`POST /auth/logout`；非 `development` 环境启动时强制校验 `JWT_SECRET` 强度（`lifespan` 启动阶段）。
+- 基于 Redis Lua 原子计数提供固定窗口限流，正常返回 `X-RateLimit-Limit` / `X-RateLimit-Remaining` / `X-RateLimit-Reset`，超限返回 `429` 与 `Retry-After`（Redis 异常时 fail-open 降级放行并记录 `trace`）。
+- 提供 `GET /usage/summary` 与 `POST /usage/records` 按当前登录用户聚合与写入 `token_usage_logs`；前端工作台启动时通过 `GET /auth/me` 自动恢复登录态并展示个人 Token 用量与退出登录入口。
+
 ## 7 天演进路线
 
 - Day 1：Monorepo 骨架 + Docker (`pgvector` / `redis`) + 前后端 `/health` 联调

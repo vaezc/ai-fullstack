@@ -1,63 +1,26 @@
-import uuid
-from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, field_validator
-from pwdlib import PasswordHash
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
+from app.core.observability import record_step, trace_payload
+from app.core.security import create_access_token, password_hash, set_auth_cookie
 from app.db.session import get_db
 from app.models import User
-from app.observability import record_step, trace_payload
+from app.schemas.auth import UserCreate, UserCreated, UserRead
 
 router = APIRouter(tags=["users"])
-password_hash = PasswordHash.recommended()
-
-
-class UserCreate(BaseModel):
-    email: EmailStr = Field(max_length=255)
-    display_name: str = Field(min_length=1, max_length=100)
-    password: SecretStr = Field(min_length=8, max_length=128)
-
-    @field_validator("email", mode="before")
-    @classmethod
-    def normalize_email(cls, value):
-        return value.strip().lower() if isinstance(value, str) else value
-
-    @field_validator("display_name", mode="before")
-    @classmethod
-    def strip_name(cls, value):
-        return value.strip() if isinstance(value, str) else value
-
-
-class UserRead(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: uuid.UUID
-    email: str
-    display_name: str | None
-    is_active: bool
-    created_at: datetime
-
-
-class TraceStep(BaseModel):
-    event: str
-    elapsed_ms: float
-    statement: str | None = None
-
-
-class UserCreated(BaseModel):
-    user: UserRead
-    request_id: str
-    trace: list[TraceStep] | None = None
 
 
 @router.post("/users", status_code=201, response_model=UserCreated, response_model_exclude_none=True)
-async def create_user(payload: UserCreate, session: Annotated[AsyncSession, Depends(get_db)]):
+async def create_user(
+    payload: UserCreate,
+    response: Response,
+    session: Annotated[AsyncSession, Depends(get_db)],
+):
     record_step("validation.passed")
     try:
         existing = await session.scalar(select(User.id).where(User.email == str(payload.email)))
@@ -85,5 +48,7 @@ async def create_user(payload: UserCreate, session: Annotated[AsyncSession, Depe
             raise HTTPException(status_code=409, detail="这个邮箱已经注册，请更换邮箱。") from None
         raise HTTPException(status_code=503, detail="数据库暂时不可用，请稍后重试。") from None
 
+    token, expires_in = create_access_token(user.id)
+    set_auth_cookie(response, token, expires_in)
     record_step("response.ready")
     return {"user": UserRead.model_validate(user), **trace_payload()}

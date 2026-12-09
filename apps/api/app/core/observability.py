@@ -4,7 +4,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from time import perf_counter
 
-from app.config import get_settings
+from app.core.config import get_settings
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -30,8 +30,13 @@ def record_step(event: str, *, statement: str | None = None) -> None:
     if statement is not None:
         step["statement"] = " ".join(statement.split())
     trace.steps.append(step)
-    logger.info("request_id=%s stage=%s elapsed_ms=%s%s", trace.request_id, event, elapsed,
-                f" sql={step['statement']}" if statement is not None else "")
+    logger.info(
+        "request_id=%s stage=%s elapsed_ms=%s%s",
+        trace.request_id,
+        event,
+        elapsed,
+        f" sql={step['statement']}" if statement is not None else "",
+    )
 
 
 def trace_payload() -> dict:

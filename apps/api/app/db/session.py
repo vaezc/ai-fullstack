@@ -3,8 +3,8 @@ from collections.abc import AsyncGenerator
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from app.config import get_settings
-from app.observability import record_step
+from app.core.config import get_settings
+from app.core.observability import record_step
 
 settings = get_settings()
 

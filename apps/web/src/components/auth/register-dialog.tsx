@@ -22,7 +22,8 @@ import {
   PasswordInputControl,
   PasswordInputToggle,
 } from "@ui-sdk/react/password-input";
-import type { ApiResult, PublicUser, RequestLogEntry } from "./types";
+import { formatApiError, postJsonWithLog } from "@/lib/api";
+import type { PublicUser, RequestLogEntry } from "@/lib/types";
 
 type RegisterDialogProps = {
   open: boolean;
@@ -31,26 +32,6 @@ type RegisterDialogProps = {
   onRegistered: (user: PublicUser, log: RequestLogEntry) => void;
   onRequestLogged: (log: RequestLogEntry) => void;
 };
-
-function createLogId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `log-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-function formatErrorMessage(result: ApiResult): string {
-  const detail = result.detail;
-  if (typeof detail === "string") {
-    return detail;
-  }
-  if (Array.isArray(detail) && detail.length > 0) {
-    return detail
-      .map((item) => `${String(item.loc.at(-1) ?? "参数")}：${item.msg}`)
-      .join("；");
-  }
-  return "创建失败，请稍后重试。";
-}
 
 export function RegisterDialog({
   open,
@@ -95,31 +76,18 @@ export function RegisterDialog({
     setBusy(true);
     setError(null);
     setLastRequestId(null);
-    const started = performance.now();
 
     try {
-      const response = await fetch(`${apiBase}/users`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const result: ApiResult = await response.json();
-      const durationMs = Math.round(performance.now() - started);
-
-      const logEntry: RequestLogEntry = {
-        id: createLogId(),
-        method: "POST",
+      const { response, result, logEntry } = await postJsonWithLog({
+        url: `${apiBase}/users`,
         path: "/users",
-        status: response.status,
-        durationMs,
-        timestamp: new Date().toISOString(),
+        body: payload,
         requestSummary: {
           email: payload.email,
           display_name: payload.display_name,
           password: "[已隐藏]",
         },
-        result,
-      };
+      });
 
       if (response.status === 201 && result.user) {
         form.reset();
@@ -127,7 +95,7 @@ export function RegisterDialog({
         onOpenChange(false);
       } else {
         onRequestLogged(logEntry);
-        setError(formatErrorMessage(result));
+        setError(formatApiError(result, "创建失败，请稍后重试。"));
         setLastRequestId(result.request_id ?? null);
       }
     } catch {

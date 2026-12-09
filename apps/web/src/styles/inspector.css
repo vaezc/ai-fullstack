@@ -1,0 +1,266 @@
+/* Dev Inspector Drawer (do not override translate or backdrop opacity) */
+.drawer-panel {
+  width: min(480px, 100vw);
+  height: 100dvh;
+  max-height: 100dvh;
+  border-radius: 0;
+  border-right: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--surface-elevated);
+}
+
+.drawer-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.drawer-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.drawer-description {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--ui-muted-foreground);
+}
+
+.drawer-scroll {
+  flex: 1;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+}
+
+.drawer-viewport {
+  height: 100%;
+}
+
+.drawer-body {
+  padding: 16px 20px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.inspector-card {
+  border: 1px solid var(--ui-border);
+  border-radius: 10px;
+  padding: 14px;
+  background: var(--surface-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.inspector-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.inspector-card-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.muted-caption {
+  font-size: 12px;
+  color: var(--ui-muted-foreground);
+  margin: 0;
+}
+
+.health-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.health-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--surface-inset);
+}
+
+.badge-ok,
+.badge-bad,
+.badge-muted {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.badge-ok {
+  background: var(--badge-ok-bg);
+  color: var(--badge-ok-fg);
+}
+
+.badge-bad {
+  background: var(--badge-bad-bg);
+  color: var(--badge-bad-fg);
+}
+
+.badge-muted {
+  background: var(--surface-subtle);
+  color: var(--ui-muted-foreground);
+}
+
+.inspector-empty {
+  padding: 16px;
+  border-radius: 8px;
+  border: 1px dashed var(--ui-border);
+  text-align: center;
+}
+
+.inspector-empty p {
+  margin: 0 0 6px;
+}
+
+.log-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.log-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ui-border);
+  background: var(--surface-elevated);
+  color: var(--ui-foreground);
+  font-size: 11px;
+}
+
+.log-pill.is-active {
+  border-color: var(--ui-primary);
+  background: var(--surface-subtle);
+}
+
+.status-ok-text {
+  color: var(--badge-ok-fg);
+}
+
+.status-bad-text {
+  color: var(--badge-bad-fg);
+}
+
+.request-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--surface-inset);
+}
+
+.request-meta-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.meta-full {
+  grid-column: 1 / -1;
+}
+
+.meta-label {
+  font-size: 10px;
+  color: var(--ui-muted-foreground);
+}
+
+.request-meta-grid code {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.trace-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.trace-timeline li {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.trace-step-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid var(--ui-border);
+  background: var(--surface-inset);
+  color: var(--badge-ok-fg);
+  display: grid;
+  place-items: center;
+  font: 10px ui-monospace, monospace;
+  flex: 0 0 auto;
+}
+
+.trace-step-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.trace-step-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.trace-step-head time {
+  font: 11px ui-monospace, monospace;
+  color: var(--ui-muted-foreground);
+  white-space: nowrap;
+}
+
+.trace-step-loc {
+  display: block;
+  font: 11px ui-monospace, monospace;
+  color: var(--ui-muted-foreground);
+}
+
+.payload-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.payload-blocks h4 {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.inspector-code {
+  margin: 6px 0 0;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--code-bg);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

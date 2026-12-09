@@ -1,0 +1,208 @@
+"use client";
+
+import type { ChangeEvent, FormEvent, KeyboardEvent } from "react";
+import { Button } from "@ui-sdk/react/button";
+import {
+  ScrollArea,
+  ScrollAreaContent,
+  ScrollAreaScrollbar,
+  ScrollAreaThumb,
+  ScrollAreaViewport,
+} from "@ui-sdk/react/scroll-area";
+import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
+import { TabsPanel } from "@ui-sdk/react/tabs";
+import { Textarea } from "@ui-sdk/react/textarea";
+import type { Conversation, PublicUser } from "@/lib/types";
+
+const SUGGESTED_PROMPTS = [
+  "总结这个全栈项目的边界和核心模块分工",
+  "解释 SQLAlchemy 异步 Session 与连接池配置",
+  "设计一份适合技术文档的 RAG 分块策略",
+];
+
+type ChatPanelProps = {
+  conversation: Conversation | undefined;
+  currentUser: PublicUser | null;
+  ragEnabled: boolean;
+  draft: string;
+  onRagChange: (enabled: boolean) => void;
+  onDraftChange: (value: string) => void;
+  onSendMessage: (text: string) => void;
+  onOpenLogin: () => void;
+  onOpenRegister: () => void;
+  onOpenInspectorForLog: (logId: string) => void;
+};
+
+export function ChatPanel({
+  conversation,
+  currentUser,
+  ragEnabled,
+  draft,
+  onRagChange,
+  onDraftChange,
+  onSendMessage,
+  onOpenLogin,
+  onOpenRegister,
+  onOpenInspectorForLog,
+}: ChatPanelProps) {
+  function handleComposerSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    onSendMessage(draft);
+  }
+
+  function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (
+      event.key === "Enter" &&
+      !event.shiftKey &&
+      !event.nativeEvent.isComposing
+    ) {
+      event.preventDefault();
+      onSendMessage(draft);
+    }
+  }
+
+  return (
+    <TabsPanel className="stage-panel" value="chat">
+      <header className="stage-header">
+        <div className="stage-title-group">
+          <h1>{conversation?.title ?? "新对话"}</h1>
+          <span className="model-chip">
+            {conversation?.model ?? "gpt-4o-mini"}
+          </span>
+        </div>
+        <div className="stage-actions">
+          <label className="rag-switch">
+            <span>知识库检索</span>
+            <Switch
+              checked={ragEnabled}
+              onCheckedChange={(checked) => onRagChange(checked)}
+            >
+              <SwitchThumb className="switch-thumb" />
+            </Switch>
+          </label>
+          {currentUser ? (
+            <span className="user-pill" title={currentUser.email}>
+              {currentUser.display_name || currentUser.email}
+            </span>
+          ) : (
+            <>
+              <Button className="secondary-sm-btn" onClick={onOpenLogin}>
+                登录
+              </Button>
+              <Button className="secondary-sm-btn" onClick={onOpenRegister}>
+                注册账号
+              </Button>
+            </>
+          )}
+        </div>
+      </header>
+
+      <ScrollArea className="chat-scroll">
+        <ScrollAreaViewport className="chat-viewport">
+          <ScrollAreaContent className="chat-content">
+            {!conversation || conversation.messages.length === 0 ? (
+              <div className="chat-empty">
+                <div className="chat-empty-badge">AI Workspace</div>
+                <h2>你好，今天想处理什么？</h2>
+                <p>
+                  这是一个基于 Next.js + FastAPI + pgvector 构建的全栈 AI
+                  工作台。你可以直接发起提问，或在侧边栏登录与查看真实鉴权、限流和数据库链路。
+                </p>
+                <div className="prompt-grid" role="group" aria-label="快捷提问">
+                  {SUGGESTED_PROMPTS.map((prompt) => (
+                    <Button
+                      key={prompt}
+                      className="prompt-card"
+                      onClick={() => onSendMessage(prompt)}
+                    >
+                      <span>{prompt}</span>
+                      <span aria-hidden="true">↗</span>
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <ol className="message-list" aria-label="对话消息记录">
+                {conversation.messages.map((message) => (
+                  <li
+                    key={message.id}
+                    className={`message-item is-${message.role}`}
+                  >
+                    {message.role === "system" ? (
+                      <div className="system-event-card" role="status">
+                        <span className="system-event-text">
+                          {message.content}
+                        </span>
+                        {message.requestLogId && (
+                          <Button
+                            className="inline-link-btn"
+                            onClick={() =>
+                              onOpenInspectorForLog(message.requestLogId!)
+                            }
+                          >
+                            查看请求链路
+                          </Button>
+                        )}
+                      </div>
+                    ) : (
+                      <article className="message-bubble">
+                        <header className="message-meta">
+                          <span>
+                            {message.role === "user"
+                              ? currentUser?.display_name || "你"
+                              : "AI 助手"}
+                          </span>
+                          {message.role === "assistant" &&
+                            typeof message.ragEnabled === "boolean" && (
+                              <span className="rag-tag">
+                                {message.ragEnabled ? "RAG 已启用" : "纯模型"}
+                              </span>
+                            )}
+                        </header>
+                        <p>{message.content}</p>
+                      </article>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            )}
+          </ScrollAreaContent>
+        </ScrollAreaViewport>
+        <ScrollAreaScrollbar className="scroll-bar">
+          <ScrollAreaThumb className="scroll-thumb" />
+        </ScrollAreaScrollbar>
+      </ScrollArea>
+
+      <div className="composer-dock">
+        <form className="composer-form" onSubmit={handleComposerSubmit}>
+          <Textarea
+            className="composer-input"
+            autoResize
+            rows={1}
+            value={draft}
+            onChange={(event: ChangeEvent<HTMLTextAreaElement>) =>
+              onDraftChange(event.target.value)
+            }
+            onKeyDown={handleComposerKeyDown}
+            aria-label="输入消息"
+            placeholder="输入问题，按 Enter 发送，Shift + Enter 换行…"
+          />
+          <div className="composer-toolbar">
+            <span className="composer-hint">
+              {ragEnabled
+                ? "将优先检索 pgvector 知识库片段"
+                : "未启用知识库检索"}
+            </span>
+            <Button
+              className="send-btn"
+              type="submit"
+              disabled={draft.trim().length === 0}
+            >
+              发送
+            </Button>
+          </div>
+        </form>
+      </div>
+    </TabsPanel>
+  );
+}

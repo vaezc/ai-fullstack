@@ -1,0 +1,234 @@
+"use client";
+
+import { Avatar, AvatarFallback } from "@ui-sdk/react/avatar";
+import { Button } from "@ui-sdk/react/button";
+import {
+  ScrollArea,
+  ScrollAreaContent,
+  ScrollAreaScrollbar,
+  ScrollAreaThumb,
+  ScrollAreaViewport,
+} from "@ui-sdk/react/scroll-area";
+import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from "@ui-sdk/react/segmented-control";
+import { TabsList, TabsTab } from "@ui-sdk/react/tabs";
+import { colorScheme } from "@/lib/theme";
+import type {
+  Conversation,
+  HealthSnapshot,
+  PublicUser,
+  UsageSummary,
+  ViewMode,
+} from "@/lib/types";
+
+type SidebarProps = {
+  activeView: ViewMode;
+  conversations: Conversation[];
+  activeConversationId: string;
+  currentUser: PublicUser | null;
+  usageSummary: UsageSummary | null;
+  usageLoading: boolean;
+  themeValue: string;
+  health: HealthSnapshot;
+  logCount: number;
+  onCreateConversation: () => void;
+  onSelectConversation: (conversationId: string) => void;
+  onOpenLogin: () => void;
+  onOpenRegister: () => void;
+  onLogout: () => void;
+  onRefreshUsage: () => void;
+  onOpenInspector: () => void;
+};
+
+function getUserInitial(user: PublicUser): string {
+  const source = (user.display_name || user.email || "U").trim();
+  return source.slice(0, 1).toUpperCase();
+}
+
+export function Sidebar({
+  activeView,
+  conversations,
+  activeConversationId,
+  currentUser,
+  usageSummary,
+  usageLoading,
+  themeValue,
+  health,
+  logCount,
+  onCreateConversation,
+  onSelectConversation,
+  onOpenLogin,
+  onOpenRegister,
+  onLogout,
+  onRefreshUsage,
+  onOpenInspector,
+}: SidebarProps) {
+  const healthLabel = health.checking
+    ? "检测连接中…"
+    : health.error
+      ? "后端未连接或降级"
+      : "服务就绪";
+
+  return (
+    <aside className="sidebar" aria-label="工作台导航与会话">
+      <div className="sidebar-brand">
+        <div className="brand-identity">
+          <span className="brand-badge" aria-hidden="true">
+            A
+          </span>
+          <div>
+            <strong className="brand-name">ai-fullstack</strong>
+            <span className="brand-sub">AI Workspace</span>
+          </div>
+        </div>
+        <Button className="new-chat-btn" onClick={onCreateConversation}>
+          新建对话
+        </Button>
+      </div>
+
+      <TabsList className="nav-tabs" aria-label="功能视图切换">
+        <TabsTab className="nav-tab" value="chat">
+          对话
+        </TabsTab>
+        <TabsTab className="nav-tab" value="knowledge">
+          知识库
+        </TabsTab>
+      </TabsList>
+
+      <div className="sidebar-section-label">最近会话</div>
+      <ScrollArea className="conversation-scroll">
+        <ScrollAreaViewport className="conversation-viewport">
+          <ScrollAreaContent>
+            <ul className="conversation-list" aria-label="会话列表">
+              {conversations.map((conv) => {
+                const isActive =
+                  conv.id === activeConversationId && activeView === "chat";
+                return (
+                  <li key={conv.id}>
+                    <Button
+                      className={`conversation-item ${isActive ? "is-active" : ""}`}
+                      onClick={() => onSelectConversation(conv.id)}
+                    >
+                      <span className="conversation-title">{conv.title}</span>
+                      <span className="conversation-meta">
+                        {conv.messages.length > 0
+                          ? `${conv.messages.length} 条记录`
+                          : conv.model}
+                      </span>
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+          </ScrollAreaContent>
+        </ScrollAreaViewport>
+        <ScrollAreaScrollbar className="scroll-bar">
+          <ScrollAreaThumb className="scroll-thumb" />
+        </ScrollAreaScrollbar>
+      </ScrollArea>
+
+      <div className="sidebar-footer">
+        {currentUser ? (
+          <>
+            <div className="account-card">
+              <Avatar className="user-avatar">
+                <AvatarFallback className="user-avatar-fallback">
+                  {getUserInitial(currentUser)}
+                </AvatarFallback>
+              </Avatar>
+              <div className="account-info">
+                <strong>{currentUser.display_name || "已登录用户"}</strong>
+                <span>{currentUser.email}</span>
+              </div>
+              <Button className="ghost-sm-btn" onClick={onLogout}>
+                退出
+              </Button>
+            </div>
+
+            <div className="usage-card" aria-label="Token 用量统计">
+              <div className="usage-info">
+                <span className="usage-label">Token 用量</span>
+                <strong>
+                  {usageSummary
+                    ? `${usageSummary.total_tokens} tokens · ${usageSummary.request_count} 次`
+                    : usageLoading
+                      ? "加载中…"
+                      : "0 tokens · 0 次"}
+                </strong>
+              </div>
+              <Button
+                className="ghost-sm-btn"
+                disabled={usageLoading}
+                onClick={onRefreshUsage}
+              >
+                {usageLoading ? "刷新中" : "刷新用量"}
+              </Button>
+            </div>
+          </>
+        ) : (
+          <div className="account-card is-guest">
+            <div className="account-info">
+              <strong>未登录访客</strong>
+              <span>登录或创建账号以开启用量统计</span>
+            </div>
+            <div className="account-actions">
+              <Button className="secondary-sm-btn" onClick={onOpenLogin}>
+                登录
+              </Button>
+              <Button className="primary-sm-btn" onClick={onOpenRegister}>
+                注册账号
+              </Button>
+            </div>
+          </div>
+        )}
+
+        <div className="theme-row">
+          <span className="theme-label">外观</span>
+          <SegmentedControl
+            className="theme-control"
+            aria-label="主题模式"
+            value={themeValue}
+            onValueChange={(next) => {
+              if (next === "light" || next === "dark" || next === "system") {
+                colorScheme.set(next);
+              }
+            }}
+          >
+            <SegmentedControlIndicator className="theme-indicator" />
+            <SegmentedControlItem className="theme-item" value="light">
+              浅色
+            </SegmentedControlItem>
+            <SegmentedControlItem className="theme-item" value="dark">
+              深色
+            </SegmentedControlItem>
+            <SegmentedControlItem className="theme-item" value="system">
+              跟随系统
+            </SegmentedControlItem>
+          </SegmentedControl>
+        </div>
+
+        <div className="status-bar">
+          <span
+            className={`status-indicator ${
+              health.checking
+                ? "is-checking"
+                : health.error
+                  ? "is-bad"
+                  : "is-ok"
+            }`}
+          >
+            <span className="status-dot" aria-hidden="true" />
+            {healthLabel}
+          </span>
+          <Button className="inspector-trigger-btn" onClick={onOpenInspector}>
+            链路调试
+            {logCount > 0 && <span className="count-pill">{logCount}</span>}
+          </Button>
+        </div>
+      </div>
+    </aside>
+  );
+}

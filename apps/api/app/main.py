@@ -1,6 +1,5 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -8,11 +7,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
-from app.config import get_settings
-from app.db.redis import check_redis_connection, close_redis
-from app.db.session import check_db_connection, close_db
-from app.observability import RequestTrace, current_trace, record_step, trace_payload
-from app.users import router as users_router
+from app.core.config import get_settings, validate_security_settings
+from app.core.observability import RequestTrace, current_trace, record_step, trace_payload
+from app.db.redis import close_redis
+from app.db.session import close_db
+from app.routers.auth import router as auth_router
+from app.routers.health import router as health_router
+from app.routers.usage import router as usage_router
+from app.routers.users import router as users_router
 
 settings = get_settings()
 
@@ -20,6 +22,7 @@ settings = get_settings()
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Manage application startup and graceful shutdown."""
+    validate_security_settings(get_settings())
     try:
         yield
     finally:
@@ -39,10 +42,19 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Request-ID"],
+    expose_headers=[
+        "X-Request-ID",
+        "X-RateLimit-Limit",
+        "X-RateLimit-Remaining",
+        "X-RateLimit-Reset",
+        "Retry-After",
+    ],
 )
 
+app.include_router(health_router)
 app.include_router(users_router)
+app.include_router(auth_router)
+app.include_router(usage_router)
 
 
 @app.middleware("http")
@@ -52,6 +64,10 @@ async def observe_request(request: Request, call_next):
     try:
         record_step("request.received")
         response = await call_next(request)
+        rate_headers = getattr(request.state, "rate_limit_headers", None)
+        if isinstance(rate_headers, dict):
+            for header_name, header_value in rate_headers.items():
+                response.headers.setdefault(header_name, header_value)
         response.headers["X-Request-ID"] = trace.request_id
         return response
     finally:
@@ -72,33 +88,3 @@ async def http_error(_request: Request, exc: HTTPException):
     record_step("response.error")
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail, **trace_payload()},
                         headers=exc.headers)
-
-
-@app.get("/health")
-async def health() -> dict[str, str]:
-    """Liveness check endpoint."""
-    return {
-        "status": "ok",
-        "service": "ai-fullstack-api",
-        "env": settings.app_env,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-    }
-
-
-@app.get("/health/ready")
-async def health_ready() -> JSONResponse:
-    """Readiness check verifying PostgreSQL and Redis connectivity."""
-    db_ok, db_status = await check_db_connection()
-    redis_ok, redis_status = await check_redis_connection()
-    all_ok = db_ok and redis_ok
-    payload = {
-        "status": "ok" if all_ok else "degraded",
-        "service": "ai-fullstack-api",
-        "env": settings.app_env,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "checks": {
-            "postgres": db_status,
-            "redis": redis_status,
-        },
-    }
-    return JSONResponse(status_code=200 if all_ok else 503, content=payload)

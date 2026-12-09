@@ -1,0 +1,109 @@
+export const API_BASE =
+  process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
+
+export type ViewMode = "chat" | "knowledge";
+
+export type TraceStep = {
+  event: string;
+  elapsed_ms: number;
+  statement?: string;
+};
+
+export type PublicUser = {
+  id: string;
+  email: string;
+  display_name: string | null;
+  is_active: boolean;
+  created_at: string;
+};
+
+export type UsageByModel = {
+  model: string;
+  request_count: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+};
+
+export type UsageSummary = {
+  request_count: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  by_model: UsageByModel[];
+};
+
+export type ValidationDetail = {
+  loc: (string | number)[];
+  msg: string;
+  type?: string;
+};
+
+export type ApiResult = {
+  request_id?: string;
+  trace?: TraceStep[];
+  user?: PublicUser;
+  summary?: UsageSummary;
+  ok?: boolean;
+  detail?: string | ValidationDetail[];
+};
+
+export type RequestLogEntry = {
+  id: string;
+  method: string;
+  path: string;
+  status: number;
+  durationMs: number;
+  timestamp: string;
+  requestSummary: Record<string, unknown>;
+  result: ApiResult;
+};
+
+export type ChatMessage = {
+  id: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  createdAt: string;
+  requestLogId?: string;
+  ragEnabled?: boolean;
+};
+
+export type Conversation = {
+  id: string;
+  title: string;
+  model: string;
+  updatedAt: string;
+  messages: ChatMessage[];
+};
+
+export type HealthSnapshot = {
+  checks: Record<string, string> | null;
+  error: boolean;
+  checking: boolean;
+};
+
+export const TRACE_STAGE_LABELS: Record<string, [string, string]> = {
+  "request.received": ["后端收到 HTTP 请求", "main.py · observe_request"],
+  "validation.passed": ["参数校验通过", "routers/users.py · UserCreate"],
+  "validation.failed": ["参数校验未通过", "main.py · validation_error"],
+  "password.hashed": ["密码已转换为 Argon2 哈希", "core/security.py · password_hash"],
+  "session.added": ["用户对象加入 Session", "routers/users.py · session.add"],
+  "sql.execute": ["向 PostgreSQL 发送 SQL", "db/session.py · trace_sql"],
+  "session.flushed": ["INSERT 已执行，等待提交", "routers/users.py · session.flush"],
+  "transaction.committed": ["事务提交完成", "routers/users.py · session.commit"],
+  "transaction.rolled_back": ["事务已回滚", "routers/users.py · session.rollback"],
+  "transaction.rollback_failed": ["数据库连接不可用，回滚未完成", "routers/users.py · session.rollback"],
+  "email.conflict": ["邮箱已存在，取消创建", "routers/users.py · create_user"],
+  "response.ready": ["公开用户资料准备返回", "routers/users.py · UserRead"],
+  "response.error": ["返回错误响应", "main.py · http_error"],
+  "auth.verified": ["JWT 鉴权通过", "core/deps.py · get_current_user"],
+  "auth.rejected": ["JWT 鉴权失败", "core/deps.py · get_current_user"],
+  "auth.login_succeeded": ["登录成功，已签发 HttpOnly Cookie", "routers/auth.py · login"],
+  "auth.login_failed": ["邮箱或密码校验失败", "routers/auth.py · login"],
+  "auth.logged_out": ["已退出登录并清除 Cookie", "routers/auth.py · logout"],
+  "rate_limit.checked": ["Redis 限流计数校验", "core/rate_limit.py · check_rate_limit"],
+  "rate_limit.exceeded": ["触发 Redis 限流拦截 (429)", "core/rate_limit.py · check_rate_limit"],
+  "rate_limit.bypassed": ["Redis 不可用，限流降级放行", "core/rate_limit.py · check_rate_limit"],
+  "usage.recorded": ["Token 用量已写入数据库", "routers/usage.py · create_usage_record"],
+  "usage.summarized": ["Token 用量聚合统计完成", "routers/usage.py · read_usage_summary"],
+};

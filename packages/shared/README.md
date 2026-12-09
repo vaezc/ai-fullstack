@@ -31,6 +31,41 @@
 
 仅当 `APP_ENV=development` 时，成功和错误响应附带 `trace` 数组。每项为 `{event,elapsed_ms,statement?}`；`elapsed_ms` 是从本次请求开始到该事件的累计毫秒数，不是单步耗时。`sql.execute` 是发送 SQL 的实际事件，仅有 SQL 模板，不包含绑定参数；`transaction.committed` 在提交成功后记录。时间线随响应返回，不是 SSE 实时流。非开发环境省略 `trace` 并关闭 SQL 轨迹日志。
 
+注册成功同时签发 HttpOnly `SameSite=Lax` JWT Cookie。
+
+## 认证与会话（Day 3）
+
+### `POST /auth/login`
+
+JSON 请求 `{"email":"learner@example.com","password":"..."}`（受基于 IP 的 Redis 限流保护，超限返回 HTTP `429` 与 `Retry-After`、`X-RateLimit-*` 响应头）。密码错误统一返回 HTTP `401`。
+
+成功返回 HTTP `200` 并种下 `HttpOnly` JWT Cookie，同时返回：
+
+```json
+{
+  "user": { "id": "...", "email": "...", "display_name": "...", "is_active": true, "created_at": "..." },
+  "access_token": "jwt-token",
+  "token_type": "bearer",
+  "expires_in": 3600,
+  "request_id": "服务器生成的 UUID"
+}
+```
+
+### `GET /auth/me`
+
+优先读取 `Authorization: Bearer <token>` 请求头，未提供时读取 `HttpOnly` Cookie；校验失败或未登录返回 HTTP `401`。成功返回 `{ "user": ..., "request_id": "..." }`。
+
+### `POST /auth/logout`
+
+清除登录 Cookie，返回 `{ "ok": true, "request_id": "..." }`。
+
+## Token 用量统计（Day 3）
+
+需登录（`401` 未登录拦截）且受按 `user_id` 计数的 Redis 限流保护（`429` + `Retry-After` / `X-RateLimit-*`）。
+
+- `GET /usage/summary`：返回当前用户的聚合统计 `{ "summary": { "request_count", "prompt_tokens", "completion_tokens", "total_tokens", "by_model": [...] }, "request_id": "..." }`。
+- `POST /usage/records`（`201`）：写入一条 `token_usage_logs` 记录，请求 `{"model": "gpt-4o-mini", "prompt_tokens": 100, "completion_tokens": 50}`，`total_tokens` 由后端计算落库。
+
 ## 健康与就绪检查
 
 ### `GET /health`（Liveness）

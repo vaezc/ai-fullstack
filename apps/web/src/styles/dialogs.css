@@ -1,0 +1,56 @@
+.register-modal {
+  width: min(440px, calc(100vw - 2rem));
+  border-radius: 14px;
+  background: var(--surface-elevated);
+}
+
+.modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.modal-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.modal-description {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--ui-muted-foreground);
+}
+
+.register-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 8px;
+}
+
+.dialog-alert {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--alert-bg);
+  border: 1px solid var(--alert-border);
+  color: var(--alert-fg);
+  font-size: 12px;
+}
+
+.dialog-alert p {
+  margin: 0;
+}
+
+.dialog-alert-meta {
+  margin-top: 4px !important;
+  color: var(--alert-meta-fg);
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 4px;
+}

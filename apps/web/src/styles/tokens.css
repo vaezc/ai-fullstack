@@ -1,0 +1,246 @@
+:root {
+  color-scheme: light;
+  --lightningcss-light: initial;
+  --lightningcss-dark: ;
+  --ui-background: #ffffff;
+  --ui-foreground: #111827;
+  --ui-muted: #f4f5f7;
+  --ui-muted-foreground: #6b7280;
+  --ui-border: #e5e7eb;
+  --ui-input: #d1d5db;
+  --ui-primary: #111827;
+  --ui-primary-foreground: #ffffff;
+  --ui-destructive: #dc2626;
+  --ui-ring: rgba(17, 24, 39, 0.14);
+  --ui-ring-border: #4b5563;
+  --ui-overlay: rgba(17, 24, 39, 0.45);
+  --ui-radius: 0.5rem;
+
+  --surface-sidebar: #f8f9fa;
+  --surface-elevated: #ffffff;
+  --surface-subtle: #f3f4f6;
+  --surface-hover: #eceef1;
+  --surface-active: #e5e7eb;
+  --surface-nav-track: #eceef1;
+  --surface-user-bubble: #f3f4f6;
+  --surface-knowledge: #fafafa;
+  --surface-inset: #f9fafb;
+  --header-bg: rgba(255, 255, 255, 0.92);
+  --shadow-composer: 0 2px 10px rgba(0, 0, 0, 0.04);
+  --border-hover: #9ca3af;
+  --border-subtle: #f3f4f6;
+  --nav-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+
+  --accent-emerald: #10b981;
+  --accent-emerald-deep: #047857;
+  --accent-red: #dc2626;
+
+  --badge-ok-bg: #ecfdf5;
+  --badge-ok-fg: #047857;
+  --badge-bad-bg: #fef2f2;
+  --badge-bad-fg: #dc2626;
+
+  --system-event-bg: #f0fdf4;
+  --system-event-border: #bbf7d0;
+  --system-event-fg: #166534;
+  --system-btn-bg: #ffffff;
+  --system-btn-border: #86efac;
+  --system-btn-hover: #dcfce7;
+
+  --alert-bg: #fef2f2;
+  --alert-border: #fecaca;
+  --alert-fg: #991b1b;
+  --alert-meta-fg: #7f1d1d;
+
+  --code-bg: #f3f4f6;
+}
+
+:root[data-color-scheme="dark"] {
+  color-scheme: dark;
+  --lightningcss-light: ;
+  --lightningcss-dark: initial;
+  --ui-background: #0b0d10;
+  --ui-foreground: #f3f4f6;
+  --ui-muted: #1c222d;
+  --ui-muted-foreground: #9ca3af;
+  --ui-border: #252c37;
+  --ui-input: #374151;
+  --ui-primary: #f3f4f6;
+  --ui-primary-foreground: #0b0d10;
+  --ui-destructive: #f87171;
+  --ui-ring: rgba(243, 244, 246, 0.16);
+  --ui-ring-border: #6b7280;
+  --ui-overlay: rgba(0, 0, 0, 0.65);
+
+  --surface-sidebar: #111419;
+  --surface-elevated: #151921;
+  --surface-subtle: #1c222d;
+  --surface-hover: #1f2633;
+  --surface-active: #273040;
+  --surface-nav-track: #181d26;
+  --surface-user-bubble: #1c222d;
+  --surface-knowledge: #12161d;
+  --surface-inset: #181d27;
+  --header-bg: rgba(11, 13, 16, 0.88);
+  --shadow-composer: 0 4px 18px rgba(0, 0, 0, 0.35);
+  --border-hover: #4b5563;
+  --border-subtle: #1e2430;
+  --nav-active-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+
+  --accent-emerald: #34d399;
+  --accent-emerald-deep: #6ee7b7;
+  --accent-red: #f87171;
+
+  --badge-ok-bg: rgba(16, 185, 129, 0.14);
+  --badge-ok-fg: #6ee7b7;
+  --badge-bad-bg: rgba(239, 68, 68, 0.14);
+  --badge-bad-fg: #fca5a5;
+
+  --system-event-bg: rgba(16, 185, 129, 0.12);
+  --system-event-border: rgba(52, 211, 153, 0.3);
+  --system-event-fg: #a7f3d0;
+  --system-btn-bg: #151921;
+  --system-btn-border: rgba(52, 211, 153, 0.45);
+  --system-btn-hover: rgba(16, 185, 129, 0.2);
+
+  --alert-bg: rgba(239, 68, 68, 0.12);
+  --alert-border: rgba(248, 113, 113, 0.35);
+  --alert-fg: #fecaca;
+  --alert-meta-fg: #fca5a5;
+
+  --code-bg: #1a202c;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-color-scheme="light"]) {
+    color-scheme: dark;
+    --lightningcss-light: ;
+    --lightningcss-dark: initial;
+    --ui-background: #0b0d10;
+    --ui-foreground: #f3f4f6;
+    --ui-muted: #1c222d;
+    --ui-muted-foreground: #9ca3af;
+    --ui-border: #252c37;
+    --ui-input: #374151;
+    --ui-primary: #f3f4f6;
+    --ui-primary-foreground: #0b0d10;
+    --ui-destructive: #f87171;
+    --ui-ring: rgba(243, 244, 246, 0.16);
+    --ui-ring-border: #6b7280;
+    --ui-overlay: rgba(0, 0, 0, 0.65);
+
+    --surface-sidebar: #111419;
+    --surface-elevated: #151921;
+    --surface-subtle: #1c222d;
+    --surface-hover: #1f2633;
+    --surface-active: #273040;
+    --surface-nav-track: #181d26;
+    --surface-user-bubble: #1c222d;
+    --surface-knowledge: #12161d;
+    --surface-inset: #181d27;
+    --header-bg: rgba(11, 13, 16, 0.88);
+    --shadow-composer: 0 4px 18px rgba(0, 0, 0, 0.35);
+    --border-hover: #4b5563;
+    --border-subtle: #1e2430;
+    --nav-active-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+
+    --accent-emerald: #34d399;
+    --accent-emerald-deep: #6ee7b7;
+    --accent-red: #f87171;
+
+    --badge-ok-bg: rgba(16, 185, 129, 0.14);
+    --badge-ok-fg: #6ee7b7;
+    --badge-bad-bg: rgba(239, 68, 68, 0.14);
+    --badge-bad-fg: #fca5a5;
+
+    --system-event-bg: rgba(16, 185, 129, 0.12);
+    --system-event-border: rgba(52, 211, 153, 0.3);
+    --system-event-fg: #a7f3d0;
+    --system-btn-bg: #151921;
+    --system-btn-border: rgba(52, 211, 153, 0.45);
+    --system-btn-hover: rgba(16, 185, 129, 0.2);
+
+    --alert-bg: rgba(239, 68, 68, 0.12);
+    --alert-border: rgba(248, 113, 113, 0.35);
+    --alert-fg: #fecaca;
+    --alert-meta-fg: #fca5a5;
+
+    --code-bg: #1a202c;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: var(--ui-background);
+  color: var(--ui-foreground);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+code,
+pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.primary-btn,
+.primary-sm-btn,
+.secondary-btn,
+.secondary-sm-btn,
+.ghost-sm-btn,
+.icon-close-btn {
+  border-radius: 7px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.primary-btn {
+  padding: 8px 16px;
+  border: 1px solid var(--ui-primary);
+  background: var(--ui-primary);
+  color: var(--ui-primary-foreground);
+}
+
+.primary-sm-btn {
+  padding: 5px 10px;
+  font-size: 12px;
+  border: 1px solid var(--ui-primary);
+  background: var(--ui-primary);
+  color: var(--ui-primary-foreground);
+  white-space: nowrap;
+}
+
+.secondary-btn {
+  padding: 8px 14px;
+  border: 1px solid var(--ui-border);
+  background: var(--surface-elevated);
+  color: var(--ui-foreground);
+}
+
+.secondary-sm-btn,
+.ghost-sm-btn {
+  padding: 4px 10px;
+  font-size: 12px;
+  border: 1px solid var(--ui-border);
+  background: var(--surface-elevated);
+  color: var(--ui-foreground);
+  white-space: nowrap;
+}
+
+.icon-close-btn {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--ui-border);
+  background: var(--surface-elevated);
+  color: var(--ui-muted-foreground);
+  flex: 0 0 auto;
+}
