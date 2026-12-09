@@ -6,7 +6,7 @@ from app.db.session import async_session_factory
 from app.models import Conversation, Document, DocumentChunk, Message, TokenUsageLog, User
 
 
-def _unit_vector(dim_index: int, dims: int = 1536) -> list[float]:
+def _unit_vector(dim_index: int, dims: int = 768) -> list[float]:
     vec = [0.0] * dims
     vec[dim_index] = 1.0
     return vec

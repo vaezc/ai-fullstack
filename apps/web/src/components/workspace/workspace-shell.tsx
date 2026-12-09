@@ -19,11 +19,14 @@ import {
   type ApiResult,
   type BackendConversation,
   type BackendMessage,
+  type ChatCitation,
   type ChatMessage,
   type Conversation,
   type HealthSnapshot,
+  type KnowledgeDocument,
   type PublicUser,
   type RequestLogEntry,
+  type RetrievedChunk,
   type TokenUsage,
   type TraceStep,
   type UsageSummary,
@@ -70,6 +73,7 @@ function mapBackendMessage(item: BackendMessage): ChatMessage {
     provider: meta?.provider,
     model: meta?.model,
     usage: meta?.usage,
+    citations: meta?.citations,
     aborted: meta?.aborted,
   };
 }
@@ -87,6 +91,8 @@ export function WorkspaceShell() {
   const [currentUser, setCurrentUser] = useState<PublicUser | null>(null);
   const [usageSummary, setUsageSummary] = useState<UsageSummary | null>(null);
   const [usageLoading, setUsageLoading] = useState(false);
+  const [documents, setDocuments] = useState<KnowledgeDocument[]>([]);
+  const [documentsLoading, setDocumentsLoading] = useState(false);
   const [registerOpen, setRegisterOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -232,6 +238,25 @@ export function WorkspaceShell() {
     [loadConversationMessages]
   );
 
+  const loadDocuments = useCallback(async () => {
+    setDocumentsLoading(true);
+    try {
+      const response = await fetch(`${API_BASE}/documents`, {
+        credentials: "include",
+        cache: "no-store",
+      });
+      if (!response.ok) return;
+      const result: ApiResult = sanitizeApiResult(await response.json());
+      if (Array.isArray(result.documents)) {
+        setDocuments(result.documents);
+      }
+    } catch {
+      // Ignore offline/initial probe errors.
+    } finally {
+      setDocumentsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     void checkHealth();
   }, [checkHealth]);
@@ -250,6 +275,7 @@ export function WorkspaceShell() {
           setCurrentUser(data.user);
           void fetchUsageSummary(false);
           void loadConversations();
+          void loadDocuments();
         }
       } catch {
         // Ignore offline/initial unauthenticated probe errors.
@@ -259,7 +285,7 @@ export function WorkspaceShell() {
     return () => {
       cancelled = true;
     };
-  }, [fetchUsageSummary, loadConversations]);
+  }, [fetchUsageSummary, loadConversations, loadDocuments]);
 
   const activeConversation = useMemo(
     () =>
@@ -571,11 +597,15 @@ export function WorkspaceShell() {
               typeof data.conversation_title === "string"
                 ? data.conversation_title
                 : undefined;
+            const nextCitations = Array.isArray(data.citations)
+              ? (data.citations as ChatCitation[])
+              : undefined;
             updateAssistantMessage(
               (msg) => ({
                 ...msg,
                 provider: streamProvider ?? msg.provider,
                 model: streamModel,
+                citations: nextCitations ?? msg.citations,
               }),
               nextTitle
             );
@@ -727,6 +757,124 @@ export function WorkspaceShell() {
     setActiveView("chat");
     void fetchUsageSummary(false);
     void loadConversations(systemMsg);
+    void loadDocuments();
+  }
+
+  async function handleUploadDocument(payload: {
+    filename: string;
+    content: string;
+    contentType: string;
+  }): Promise<string | null> {
+    const started = performance.now();
+    try {
+      const response = await fetch(`${API_BASE}/documents`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          filename: payload.filename,
+          content: payload.content,
+          content_type: payload.contentType,
+        }),
+      });
+      const result: ApiResult = sanitizeApiResult(await response.json());
+      handleRequestLogged({
+        id: createId("log"),
+        method: "POST",
+        path: "/documents",
+        status: response.status,
+        durationMs: Math.round(performance.now() - started),
+        timestamp: new Date().toISOString(),
+        requestSummary: {
+          filename: payload.filename,
+          bytes: payload.content.length,
+        },
+        result,
+      });
+      if (!response.ok || !result.document) {
+        return formatApiError(
+          result,
+          `上传失败（HTTP ${response.status}）`,
+          response.headers.get("Retry-After")
+        );
+      }
+      setDocuments((prev) => [result.document!, ...prev]);
+      return null;
+    } catch {
+      return "无法连接后端知识库接口，请确认服务已启动。";
+    }
+  }
+
+  async function handleDeleteDocument(documentId: string): Promise<void> {
+    const started = performance.now();
+    try {
+      const response = await fetch(`${API_BASE}/documents/${documentId}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      const result: ApiResult = sanitizeApiResult(await response.json());
+      handleRequestLogged({
+        id: createId("log"),
+        method: "DELETE",
+        path: `/documents/${documentId}`,
+        status: response.status,
+        durationMs: Math.round(performance.now() - started),
+        timestamp: new Date().toISOString(),
+        requestSummary: { document_id: documentId },
+        result,
+      });
+      if (response.ok) {
+        setDocuments((prev) => prev.filter((item) => item.id !== documentId));
+      }
+    } catch {
+      // Keep list unchanged on network error.
+    }
+  }
+
+  async function handleSearchDocuments(
+    query: string
+  ): Promise<{ results: RetrievedChunk[]; provider: string; error?: string }> {
+    const started = performance.now();
+    try {
+      const response = await fetch(`${API_BASE}/documents/search`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query, top_k: 3 }),
+      });
+      const result: ApiResult = sanitizeApiResult(await response.json());
+      handleRequestLogged({
+        id: createId("log"),
+        method: "POST",
+        path: "/documents/search",
+        status: response.status,
+        durationMs: Math.round(performance.now() - started),
+        timestamp: new Date().toISOString(),
+        requestSummary: { query, top_k: 3 },
+        result,
+      });
+      if (!response.ok) {
+        return {
+          results: [],
+          provider: "",
+          error: formatApiError(
+            result,
+            `检索失败（HTTP ${response.status}）`,
+            response.headers.get("Retry-After")
+          ),
+        };
+      }
+      return {
+        results: result.results ?? [],
+        provider: result.embedding_provider ?? "local-hash",
+      };
+    } catch {
+      return {
+        results: [],
+        provider: "",
+        error: "无法连接向量检索服务，请检查后端状态。",
+      };
+    }
   }
 
   function handleRegistered(user: PublicUser, log: RequestLogEntry) {
@@ -785,6 +933,7 @@ export function WorkspaceShell() {
     } finally {
       setCurrentUser(null);
       setUsageSummary(null);
+      setDocuments([]);
     }
   }
 
@@ -843,7 +992,17 @@ export function WorkspaceShell() {
               onOpenInspectorForLog={(logId) => openInspectorForLog(logId)}
             />
 
-            <KnowledgePanel onBackToChat={() => setActiveView("chat")} />
+            <KnowledgePanel
+              currentUser={currentUser}
+              documents={documents}
+              loading={documentsLoading}
+              onBackToChat={() => setActiveView("chat")}
+              onOpenLogin={() => setLoginOpen(true)}
+              onOpenRegister={() => setRegisterOpen(true)}
+              onUploadDocument={handleUploadDocument}
+              onDeleteDocument={handleDeleteDocument}
+              onSearchDocuments={handleSearchDocuments}
+            />
           </main>
         </Tabs>
 

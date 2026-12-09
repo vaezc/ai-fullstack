@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/ai_fullstack"
     db_echo: bool = False
     redis_url: str = "redis://localhost:6379/0"
-    embedding_dim: int = 1536
+    embedding_dim: int = 768
 
     jwt_secret: str = DEFAULT_DEV_JWT_SECRET
     jwt_algorithm: str = "HS256"
@@ -36,6 +36,14 @@ class Settings(BaseSettings):
     llm_system_prompt: str = (
         "You are a helpful AI Full-Stack assistant. Answer clearly and concisely."
     )
+
+    embedding_api_base: str = ""
+    embedding_api_key: str = ""
+    embedding_model: str = "embeddinggemma-2"
+    rag_chunk_size: int = 500
+    rag_chunk_overlap: int = 80
+    rag_top_k: int = 3
+    rag_max_file_bytes: int = 2 * 1024 * 1024
 
     model_config = SettingsConfigDict(
         env_file=ROOT_ENV_FILE,

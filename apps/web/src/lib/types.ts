@@ -45,6 +45,36 @@ export type TokenUsage = {
   total_tokens: number;
 };
 
+export type ChatCitation = {
+  chunk_id: string;
+  document_id: string;
+  filename: string;
+  chunk_index: number;
+  score: number;
+  preview: string;
+};
+
+export type KnowledgeDocument = {
+  id: string;
+  filename: string;
+  content_type: string;
+  file_size: number;
+  status: string;
+  error_message?: string | null;
+  chunk_count: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type RetrievedChunk = {
+  chunk_id: string;
+  document_id: string;
+  filename: string;
+  chunk_index: number;
+  content: string;
+  score: number;
+};
+
 export type BackendConversation = {
   id: string;
   title: string;
@@ -65,6 +95,7 @@ export type BackendMessage = {
     rag_enabled?: boolean;
     aborted?: boolean;
     usage?: TokenUsage;
+    citations?: ChatCitation[];
   } | null;
   created_at: string;
 };
@@ -77,6 +108,10 @@ export type ApiResult = {
   conversation?: BackendConversation;
   conversations?: BackendConversation[];
   messages?: BackendMessage[];
+  document?: KnowledgeDocument;
+  documents?: KnowledgeDocument[];
+  results?: RetrievedChunk[];
+  embedding_provider?: string;
   ok?: boolean;
   detail?: string | ValidationDetail[];
   provider?: "openai-compatible" | "mock";
@@ -106,6 +141,7 @@ export type ChatMessage = {
   provider?: "openai-compatible" | "mock";
   model?: string;
   usage?: TokenUsage;
+  citations?: ChatCitation[];
   streaming?: boolean;
   aborted?: boolean;
 };
@@ -159,4 +195,8 @@ export const TRACE_STAGE_LABELS: Record<string, [string, string]> = {
   "chat.stream.completed": ["SSE 流式输出完成并已落库", "routers/chat.py · stream_message"],
   "chat.stream.aborted": ["前端中止 SSE 流式生成", "lib/api.ts · AbortController"],
   "chat.stream.error": ["SSE 流式输出遇到错误", "routers/chat.py · stream_message"],
+  "document.ingested": ["文档已完成分块并写入 pgvector", "routers/documents.py · ingest_document"],
+  "document.listed": ["已拉取当前用户知识库文档列表", "routers/documents.py · list_documents"],
+  "document.deleted": ["文档与全部向量切片已级联删除", "routers/documents.py · delete_document"],
+  "rag.searched": ["pgvector 余弦相似度 Top-K 召回完成", "routers/documents.py · search_documents"],
 };

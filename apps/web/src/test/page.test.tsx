@@ -48,6 +48,10 @@ type FetchHandlers = {
   deleteConversation?: { status: number; body: unknown };
   messages?: { status: number; body: unknown };
   streamSse?: string[];
+  documents?: { status: number; body: unknown };
+  ingestDocument?: { status: number; body: unknown };
+  deleteDocument?: { status: number; body: unknown };
+  searchDocuments?: { status: number; body: unknown };
 };
 
 function createSseResponse(chunks: string[], requestId = "stream-req-1") {
@@ -175,6 +179,61 @@ function setupFetch(
           conversation_id: "conv-server-1",
           request_id: "conv-del-1",
         },
+      };
+      return new Response(JSON.stringify(cfg.body), { status: cfg.status });
+    }
+    if (target.endsWith("/documents/search") && method === "POST") {
+      const cfg = overrides.searchDocuments ?? {
+        status: 200,
+        body: {
+          query: "pgvector HNSW",
+          embedding_provider: "local-hash",
+          results: [
+            {
+              chunk_id: "chunk-1",
+              document_id: "doc-1",
+              filename: "pgvector-guide.md",
+              chunk_index: 0,
+              content: "pgvector 使用 HNSW 余弦索引加速 1536 维检索。",
+              score: 0.87,
+            },
+          ],
+          request_id: "search-req-1",
+        },
+      };
+      return new Response(JSON.stringify(cfg.body), { status: cfg.status });
+    }
+    if (target.endsWith("/documents") && method === "GET") {
+      const cfg = overrides.documents ?? {
+        status: 200,
+        body: { documents: [], request_id: "docs-list-1" },
+      };
+      return new Response(JSON.stringify(cfg.body), { status: cfg.status });
+    }
+    if (target.endsWith("/documents") && method === "POST") {
+      const cfg = overrides.ingestDocument ?? {
+        status: 201,
+        body: {
+          document: {
+            id: "doc-1",
+            filename: "pgvector-guide.md",
+            content_type: "text/markdown",
+            file_size: 128,
+            status: "ready",
+            chunk_count: 1,
+            created_at: "2026-12-09T03:00:00Z",
+            updated_at: "2026-12-09T03:00:00Z",
+          },
+          embedding_provider: "local-hash",
+          request_id: "doc-ingest-1",
+        },
+      };
+      return new Response(JSON.stringify(cfg.body), { status: cfg.status });
+    }
+    if (target.includes("/documents/") && method === "DELETE") {
+      const cfg = overrides.deleteDocument ?? {
+        status: 200,
+        body: { ok: true, document_id: "doc-1", request_id: "doc-del-1" },
       };
       return new Response(JSON.stringify(cfg.body), { status: cfg.status });
     }
@@ -524,4 +583,53 @@ test("streams SSE assistant reply for authenticated user, logs trace, and delete
     ).toBe(true);
   });
   expect(await screen.findByText("你好，今天想处理什么？")).toBeTruthy();
+});
+
+test("ingests knowledge document, runs pgvector recall search, and renders RAG citations in chat", async () => {
+  setupFetch(201, success, {
+    me: {
+      status: 200,
+      body: { user: mockUser, request_id: "me-200" },
+    },
+    streamSse: [
+      'event: meta\ndata: {"request_id":"rag-stream-1","conversation_id":"conv-server-1","conversation_title":"什么是 HNSW","model":"gpt-4o-mini","provider":"mock","rag_enabled":true,"citations":[{"chunk_id":"chunk-1","document_id":"doc-1","filename":"pgvector-guide.md","chunk_index":0,"score":0.87,"preview":"pgvector 使用 HNSW 余弦索引加速 1536 维检索。"}]}\n\n',
+      'event: delta\ndata: {"content":"根据知识库 [1]，pgvector 使用 HNSW 索引加速检索。"}\n\n',
+      'event: done\ndata: {"message_id":"msg-rag-1","conversation_id":"conv-server-1","conversation_title":"什么是 HNSW","model":"gpt-4o-mini","provider":"mock","usage":{"prompt_tokens":42,"completion_tokens":20,"total_tokens":62},"chunk_count":1,"duration_ms":18,"request_id":"rag-stream-1"}\n\n',
+    ],
+  });
+  const person = userEvent.setup();
+  render(<HomePage />);
+
+  expect((await screen.findAllByText("学习者")).length).toBeGreaterThan(0);
+
+  await person.click(screen.getByRole("tab", { name: "知识库" }));
+  const nameInput = await screen.findByLabelText("文档名称");
+  await person.clear(nameInput);
+  await person.type(nameInput, "pgvector-guide.md");
+  await person.type(
+    screen.getByLabelText("文档正文"),
+    "pgvector 使用 HNSW 余弦索引加速 1536 维检索。"
+  );
+  await person.click(screen.getByRole("button", { name: "切片并入库" }));
+
+  expect(
+    await screen.findByText("「pgvector-guide.md」已分块并写入 pgvector 向量索引。")
+  ).toBeTruthy();
+  expect(screen.getByText("pgvector-guide.md")).toBeTruthy();
+
+  await person.type(screen.getByLabelText("向量检索问题"), "pgvector HNSW");
+  await person.click(screen.getByRole("button", { name: "测试召回" }));
+  expect(await screen.findByText("相似度 87%")).toBeTruthy();
+
+  await person.click(screen.getByRole("button", { name: "返回对话" }));
+  await person.type(screen.getByLabelText("输入消息"), "什么是 HNSW");
+  await person.click(screen.getByRole("button", { name: "发送" }));
+
+  expect(
+    await screen.findByText("根据知识库 [1]，pgvector 使用 HNSW 索引加速检索。")
+  ).toBeTruthy();
+  expect(await screen.findByText("参考来源（1）")).toBeTruthy();
+  expect(
+    screen.getByText(/\[1\] pgvector-guide\.md · 片段 #0（相似度 87%）/)
+  ).toBeTruthy();
 });

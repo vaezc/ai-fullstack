@@ -80,6 +80,12 @@ FROM users WHERE id = '响应中的用户 UUID';
 - 在 `.env` 配置 `LLM_API_BASE`、`LLM_API_KEY`、`LLM_MODEL` 后可直连任意 OpenAI 兼容模型；`LLM_API_KEY` 留空时自动回退到带 `provider: "mock"` 明确标记的本地模拟流，便于零成本联调打字机效果、停止生成与 Token 记账。
 - 前端工作台通过 `fetch` + `ReadableStream` + `AbortController` 接入真实流式对话、侧边栏历史会话管理（新建/切换/删除）与用量自动刷新。
 
+## Day 5：文档分块、向量入库与 `pgvector` 最小 RAG 检索
+
+- 后端新增 `apps/api/app/services/rag.py` 与 `apps/api/app/routers/documents.py`，提供 `GET/POST/DELETE /documents` 与 `POST /documents/search`，支持段落感知重叠分块（500 字符 / 80 字符重叠）、本地 Ollama（`embeddinggemma-2` 768 维免 Key）或 OpenAI 兼容 `/embeddings`，以及无配置时的 768 维确定性本地哈希向量回退，真实写入 PostgreSQL `pgvector`（HNSW 余弦索引）。
+- 对话接口 `POST /conversations/{id}/messages/stream` 在 `rag_enabled: true` 时自动执行用户隔离的 Top-K 向量检索，将命中片段注入系统上下文，并通过 SSE `meta.citations` 与数据库 `metadata_json.citations` 返回引用来源。
+- 前端「知识库」面板支持 `.md`/`.txt` 文件上传与粘贴文本入库、文档列表管理与 `pgvector` 实时召回测试；对话页助手气泡下方直接展示本次命中的文档参考来源与相似度分数。
+
 ## 7 天演进路线
 
 - Day 1：Monorepo 骨架 + Docker (`pgvector` / `redis`) + 前后端 `/health` 联调

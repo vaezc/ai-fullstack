@@ -78,11 +78,20 @@ JSON 请求 `{"email":"learner@example.com","password":"..."}`（受基于 IP �
   - 请求体：`{"content": "...", "rag_enabled": false, "model"?: "..."}`
   - 响应：`Content-Type: text/event-stream`、`Cache-Control: no-cache, no-transform`、`X-Accel-Buffering: no`
   - SSE 事件约定：
-    - `event: meta`：`{"request_id", "conversation_id", "conversation_title", "user_message_id", "model", "provider": "openai-compatible" | "mock", "rag_enabled"}`
+    - `event: meta`：`{"request_id", "conversation_id", "conversation_title", "user_message_id", "model", "provider": "openai-compatible" | "mock", "rag_enabled", "citations": [...]}`
     - `event: delta`：`{"content": "增量文本片段"}`（多次推送）
     - `event: done`：`{"message_id", "conversation_id", "conversation_title", "model", "provider", "usage": {"prompt_tokens", "completion_tokens", "total_tokens"}, "chunk_count", "duration_ms", "request_id"}`
     - `event: error`：`{"detail": "错误信息", "request_id"}`
   - 行为说明：当 `.env` 中 `LLM_API_KEY` 留空时，自动回退到带 `provider: "mock"` 明确标记的本地模拟流；配置真实 Key 后直连 OpenAI 兼容 `/chat/completions` 接口。流结束或前端 `AbortController` 断流时，后端使用独立短事务落盘助手回复与真实 `TokenUsageLog`。
+
+## 知识库文档与 `pgvector` RAG 检索（Day 5）
+
+所有接口受 `require_authenticated_user` 保护并按 `current_user.id` 严格隔离：
+
+- `GET /documents`：列出当前用户的已入库文档与切片数 `chunk_count`。
+- `POST /documents`（`201`）：提交 `{"filename": "guide.md", "content": "...", "content_type": "text/markdown"}`（仅支持 `.md`/`.markdown`/`.txt`，最大 2 MB），后端按段落与重叠窗口切分、计算 768 维向量并写入 `documents` 与 `document_chunks`（HNSW 余弦索引）。配置 `EMBEDDING_API_BASE`（如本地 Ollama `http://localhost:11434/v1` + `embeddinggemma-2`，支持免 Key）或 `EMBEDDING_API_KEY` 时走 OpenAI 兼容 `/embeddings`，否则自动回退到 768 维确定性本地哈希向量（`embedding_provider: "local-hash"`），与对话模型的 `LLM_API_KEY`（如 DeepSeek）完全解耦。
+- `DELETE /documents/{document_id}`：删除文档并级联删除全部 `document_chunks`。
+- `POST /documents/search`：请求 `{"query": "...", "top_k": 3}`，返回按 `pgvector` 余弦相似度降序排列的 Top-K 切片（含 `filename`、`chunk_index`、`score`、`content`）。当对话开启 `rag_enabled: true` 时，自动召回并注入系统提示词，同时通过 SSE `meta.citations` 与持久化 `metadata_json.citations` 返回前端展示。
 
 ## 健康与就绪检查
 

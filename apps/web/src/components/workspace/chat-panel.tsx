@@ -197,6 +197,33 @@ export function ChatPanel({
                           {message.content ||
                             (message.streaming ? "正在连接模型并生成回复…" : "")}
                         </p>
+                        {message.role === "assistant" &&
+                          message.citations &&
+                          message.citations.length > 0 && (
+                            <div
+                              className="citations-box"
+                              aria-label="知识库参考来源"
+                            >
+                              <span className="citations-title">
+                                参考来源（{message.citations.length}）
+                              </span>
+                              <ul className="citations-list">
+                                {message.citations.map((cite, index) => (
+                                  <li
+                                    key={`${cite.chunk_id}-${index}`}
+                                    className="citation-item"
+                                  >
+                                    <strong>
+                                      [{index + 1}] {cite.filename} · 片段 #
+                                      {cite.chunk_index}（相似度{" "}
+                                      {Math.round(cite.score * 100)}%）
+                                    </strong>
+                                    <span>{cite.preview}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
                       </article>
                     )}
                   </li>

@@ -51,19 +51,30 @@ async def _stream_mock_completion(
     messages: list[dict[str, str]],
     model: str,
     rag_enabled: bool,
+    citations: list[dict] | None = None,
 ) -> AsyncIterator[LLMStreamChunk]:
     """Emit deterministic simulated SSE chunks when no LLM_API_KEY is configured."""
     user_messages = [item["content"] for item in messages if item.get("role") == "user"]
     latest_prompt = user_messages[-1] if user_messages else ""
     history_turns = len(user_messages)
-    mode_label = "知识库检索模式（Day 5 接入真实 pgvector 召回）" if rag_enabled else "纯对话模式"
+
+    if rag_enabled and citations:
+        top = citations[0]
+        citation_summary = (
+            f"已通过 pgvector 召回 {len(citations)} 条知识库片段，"
+            f"最相关来源 [1] {top['filename']}（片段 #{top['chunk_index']}，相似度 {top['score']:.2f}）：\n"
+            f"「{top['preview']}」\n"
+        )
+    elif rag_enabled:
+        citation_summary = "当前已开启知识库检索，但知识库中暂未命中相关文档片段（请先在「知识库」标签页上传文档）。\n"
+    else:
+        citation_summary = "当前处于纯对话模式，未触发知识库检索。\n"
 
     reply = (
         f"[本地模拟流 · 未配置 LLM_API_KEY]\n"
         f"已收到你的第 {history_turns} 条提问：「{latest_prompt}」。\n"
-        f"当前处于{mode_label}，后端已通过 SSE 分片推送这段回复，"
-        f"结束后会自动把消息与 Token 用量写入 PostgreSQL。\n"
-        f"在根目录 .env 填入 LLM_API_KEY 与 LLM_API_BASE 后，无需改代码即可切换到真实大模型。"
+        f"{citation_summary}"
+        f"后端已通过 SSE 分片推送这段回复，结束后会自动把消息与 Token 用量写入 PostgreSQL。"
     )
 
     chunk_size = 10
@@ -206,12 +217,13 @@ async def stream_chat_completion(
     model: str,
     settings: Settings,
     rag_enabled: bool = False,
+    citations: list[dict] | None = None,
     http_client: httpx.AsyncClient | None = None,
 ) -> AsyncIterator[LLMStreamChunk]:
     """Stream assistant tokens from either OpenAI-compatible upstream or local mock provider."""
     provider = resolve_provider(settings)
     if provider == "mock":
-        async for chunk in _stream_mock_completion(messages, model, rag_enabled):
+        async for chunk in _stream_mock_completion(messages, model, rag_enabled, citations):
             yield chunk
         return
 

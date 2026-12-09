@@ -34,6 +34,7 @@ from app.services.llm import (
     resolve_provider,
     stream_chat_completion,
 )
+from app.services.rag import RAGError, build_rag_context, search_user_chunks
 
 router = APIRouter(prefix="/conversations", tags=["chat"])
 
@@ -61,6 +62,7 @@ async def _persist_assistant_result(
     rag_enabled: bool,
     aborted: bool,
     usage: LLMUsage,
+    citations: list[dict[str, Any]],
 ) -> uuid.UUID:
     """Persist assistant reply and token usage in a fresh short-lived DB transaction."""
     async with async_session_factory() as persist_session:
@@ -73,6 +75,7 @@ async def _persist_assistant_result(
                 "provider": provider,
                 "rag_enabled": rag_enabled,
                 "aborted": aborted,
+                "citations": citations,
                 "usage": {
                     "prompt_tokens": usage.prompt_tokens,
                     "completion_tokens": usage.completion_tokens,
@@ -313,6 +316,40 @@ async def stream_message(
     prompt_messages: list[dict[str, str]] = [
         {"role": "system", "content": settings.llm_system_prompt}
     ]
+    citations: list[dict[str, Any]] = []
+    if payload.rag_enabled:
+        try:
+            retrieved_chunks, _embedding_provider = await search_user_chunks(
+                session=session,
+                user_id=current_user.id,
+                query=trimmed,
+                settings=settings,
+            )
+            matched_chunks = [chunk for chunk in retrieved_chunks if chunk.score > 0.0]
+            if matched_chunks:
+                citations = [
+                    {
+                        "chunk_id": str(chunk.chunk_id),
+                        "document_id": str(chunk.document_id),
+                        "filename": chunk.filename,
+                        "chunk_index": chunk.chunk_index,
+                        "score": chunk.score,
+                        "preview": chunk.content[:140],
+                    }
+                    for chunk in matched_chunks
+                ]
+                prompt_messages.append(
+                    {
+                        "role": "system",
+                        "content": (
+                            "请优先基于以下知识库检索片段回答用户问题，并在回答中标注引用编号（如 [1]）：\n\n"
+                            + build_rag_context(matched_chunks)
+                        ),
+                    }
+                )
+        except RAGError:
+            citations = []
+
     for item in recent_messages:
         if item.role in {"user", "assistant"}:
             prompt_messages.append({"role": item.role, "content": item.content})
@@ -346,6 +383,7 @@ async def stream_message(
                 "model": effective_model,
                 "provider": provider,
                 "rag_enabled": payload.rag_enabled,
+                "citations": citations,
             },
         )
 
@@ -355,6 +393,7 @@ async def stream_message(
                 model=effective_model,
                 settings=settings,
                 rag_enabled=payload.rag_enabled,
+                citations=citations,
             ):
                 if await request.is_disconnected():
                     was_aborted = True
@@ -403,6 +442,7 @@ async def stream_message(
                             rag_enabled=payload.rag_enabled,
                             aborted=was_aborted,
                             usage=final_usage,
+                            citations=citations,
                         )
                     )
                 except Exception:

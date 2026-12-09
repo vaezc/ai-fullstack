@@ -632,6 +632,55 @@
   overflow-wrap: anywhere;
 }
 
+.citations-box {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.citations-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ui-muted-foreground);
+}
+
+.citations-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.citation-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--surface-inset);
+  border: 1px solid var(--ui-border);
+  font-size: 11px;
+}
+
+.citation-item strong {
+  color: var(--ui-foreground);
+  font-weight: 600;
+}
+
+.citation-item span {
+  color: var(--ui-muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
 .system-event-card {
   display: inline-flex;
   align-items: center;
@@ -735,11 +784,196 @@
 }
 
 /* Knowledge Panel */
+.knowledge-content {
+  max-width: 900px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 24px;
+}
+
 .knowledge-stage {
   flex: 1;
   display: grid;
   place-items: center;
-  padding: 24px;
+  padding: 24px 0;
+}
+
+.knowledge-auth-actions {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.knowledge-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.knowledge-card {
+  padding: 18px 20px;
+  border: 1px solid var(--ui-border);
+  border-radius: 12px;
+  background: var(--surface-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.knowledge-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.knowledge-card-head h2 {
+  margin: 0 0 2px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.knowledge-card-head p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ui-muted-foreground);
+}
+
+.knowledge-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.knowledge-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.knowledge-textarea {
+  min-height: 110px;
+  resize: vertical;
+  font: inherit;
+}
+
+.knowledge-form-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.knowledge-notice {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--badge-ok-bg);
+  color: var(--badge-ok-fg);
+  font-size: 12px;
+}
+
+.knowledge-alert {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--surface-inset);
+  border: 1px solid var(--accent-red);
+  color: var(--accent-red);
+  font-size: 12px;
+}
+
+.knowledge-empty-inline {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--surface-inset);
+  border: 1px dashed var(--ui-border);
+  font-size: 12px;
+  color: var(--ui-muted-foreground);
+}
+
+.knowledge-empty-inline strong {
+  color: var(--ui-foreground);
+  font-size: 13px;
+}
+
+.doc-list,
+.recall-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.doc-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ui-border);
+  background: var(--surface-inset);
+}
+
+.doc-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.doc-info strong {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-info span {
+  font-size: 11px;
+  color: var(--ui-muted-foreground);
+}
+
+.recall-form {
+  display: flex;
+  gap: 8px;
+}
+
+.recall-empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ui-muted-foreground);
+}
+
+.recall-item {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ui-border);
+  background: var(--surface-inset);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.recall-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.recall-item p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ui-muted-foreground);
+  white-space: pre-wrap;
 }
 
 .knowledge-empty-card {

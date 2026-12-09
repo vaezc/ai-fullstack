@@ -99,7 +99,7 @@ class DocumentChunk(UUIDPrimaryKeyMixin, Base):
         server_default=text("0"),
         nullable=False,
     )
-    embedding: Mapped[list[float] | None] = mapped_column(Vector(1536), nullable=True)
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(768), nullable=True)
     metadata_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

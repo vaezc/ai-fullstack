@@ -13,6 +13,7 @@ from app.db.redis import close_redis
 from app.db.session import close_db
 from app.routers.auth import router as auth_router
 from app.routers.chat import router as chat_router
+from app.routers.documents import router as documents_router
 from app.routers.health import router as health_router
 from app.routers.usage import router as usage_router
 from app.routers.users import router as users_router
@@ -57,6 +58,7 @@ app.include_router(users_router)
 app.include_router(auth_router)
 app.include_router(usage_router)
 app.include_router(chat_router)
+app.include_router(documents_router)
 
 
 @app.middleware("http")
