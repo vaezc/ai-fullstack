@@ -36,6 +36,7 @@ type SidebarProps = {
   logCount: number;
   onCreateConversation: () => void;
   onSelectConversation: (conversationId: string) => void;
+  onDeleteConversation: (conversationId: string) => void;
   onOpenLogin: () => void;
   onOpenRegister: () => void;
   onLogout: () => void;
@@ -60,6 +61,7 @@ export function Sidebar({
   logCount,
   onCreateConversation,
   onSelectConversation,
+  onDeleteConversation,
   onOpenLogin,
   onOpenRegister,
   onLogout,
@@ -106,19 +108,28 @@ export function Sidebar({
               {conversations.map((conv) => {
                 const isActive =
                   conv.id === activeConversationId && activeView === "chat";
+                const count = conv.messages.length || conv.messageCount || 0;
                 return (
-                  <li key={conv.id}>
+                  <li key={conv.id} className="conversation-row">
                     <Button
                       className={`conversation-item ${isActive ? "is-active" : ""}`}
                       onClick={() => onSelectConversation(conv.id)}
                     >
                       <span className="conversation-title">{conv.title}</span>
                       <span className="conversation-meta">
-                        {conv.messages.length > 0
-                          ? `${conv.messages.length} 条记录`
-                          : conv.model}
+                        {count > 0 ? `${count} 条记录` : conv.model}
                       </span>
                     </Button>
+                    {currentUser && conv.persisted && (
+                      <Button
+                        className="conversation-delete-btn"
+                        aria-label={`删除会话 ${conv.title}`}
+                        title="删除会话"
+                        onClick={() => onDeleteConversation(conv.id)}
+                      >
+                        ×
+                      </Button>
+                    )}
                   </li>
                 );
               })}

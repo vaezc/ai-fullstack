@@ -43,15 +43,40 @@ type FetchHandlers = {
   login?: { status: number; body: unknown; headers?: Record<string, string> };
   logout?: { status: number; body: unknown };
   usageSummary?: { status: number; body: unknown };
+  conversations?: { status: number; body: unknown };
+  createConversation?: { status: number; body: unknown };
+  deleteConversation?: { status: number; body: unknown };
+  messages?: { status: number; body: unknown };
+  streamSse?: string[];
 };
+
+function createSseResponse(chunks: string[], requestId = "stream-req-1") {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/event-stream",
+      "X-Request-ID": requestId,
+    },
+  });
+}
 
 function setupFetch(
   status = 201,
   body: unknown = success,
   overrides: FetchHandlers = {}
 ) {
-  const fetcher = vi.fn(async (url: string | URL | Request, _init?: RequestInit) => {
+  const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const target = String(url);
+    const method = (init?.method ?? "GET").toUpperCase();
     if (target.endsWith("/users")) {
       const cfg = overrides.users ?? { status, body };
       return new Response(JSON.stringify(cfg.body), { status: cfg.status });
@@ -89,6 +114,68 @@ function setupFetch(
     }
     if (target.endsWith("/usage/summary")) {
       const cfg = overrides.usageSummary ?? { status: 200, body: emptyUsage };
+      return new Response(JSON.stringify(cfg.body), { status: cfg.status });
+    }
+    if (target.endsWith("/messages/stream") && method === "POST") {
+      const chunks = overrides.streamSse ?? [
+        'event: meta\ndata: {"request_id":"stream-req-1","conversation_id":"conv-server-1","conversation_title":"解释一下 SSE","model":"gpt-4o-mini","provider":"mock","rag_enabled":true}\n\n',
+        'event: delta\ndata: {"content":"SSE 是基于 HTTP 的"}\n\n',
+        'event: delta\ndata: {"content":"单向流式推送协议。"}\n\n',
+        'event: done\ndata: {"message_id":"msg-ai-1","conversation_id":"conv-server-1","conversation_title":"解释一下 SSE","model":"gpt-4o-mini","provider":"mock","usage":{"prompt_tokens":30,"completion_tokens":18,"total_tokens":48},"chunk_count":2,"duration_ms":25,"request_id":"stream-req-1"}\n\n',
+      ];
+      return createSseResponse(chunks);
+    }
+    if (target.endsWith("/messages") && method === "GET") {
+      const cfg = overrides.messages ?? {
+        status: 200,
+        body: {
+          conversation: {
+            id: "conv-server-1",
+            title: "历史会话",
+            model: "gpt-4o-mini",
+            created_at: "2026-12-09T03:00:00Z",
+            updated_at: "2026-12-09T03:00:00Z",
+            message_count: 0,
+          },
+          messages: [],
+          request_id: "msgs-req-1",
+        },
+      };
+      return new Response(JSON.stringify(cfg.body), { status: cfg.status });
+    }
+    if (target.endsWith("/conversations") && method === "GET") {
+      const cfg = overrides.conversations ?? {
+        status: 200,
+        body: { conversations: [], request_id: "convs-req-1" },
+      };
+      return new Response(JSON.stringify(cfg.body), { status: cfg.status });
+    }
+    if (target.endsWith("/conversations") && method === "POST") {
+      const cfg = overrides.createConversation ?? {
+        status: 201,
+        body: {
+          conversation: {
+            id: "conv-server-1",
+            title: "新对话",
+            model: "gpt-4o-mini",
+            created_at: "2026-12-09T03:00:00Z",
+            updated_at: "2026-12-09T03:00:00Z",
+            message_count: 0,
+          },
+          request_id: "conv-create-1",
+        },
+      };
+      return new Response(JSON.stringify(cfg.body), { status: cfg.status });
+    }
+    if (target.includes("/conversations/") && method === "DELETE") {
+      const cfg = overrides.deleteConversation ?? {
+        status: 200,
+        body: {
+          ok: true,
+          conversation_id: "conv-server-1",
+          request_id: "conv-del-1",
+        },
+      };
       return new Response(JSON.stringify(cfg.body), { status: cfg.status });
     }
     return new Response(
@@ -194,7 +281,7 @@ test("required registration fields validate before making POST /users request", 
   ).toHaveLength(0);
 });
 
-test("supports chat submission, creating new conversation, and switching to knowledge tab", async () => {
+test("prompts guest to log in on chat submission, supports new conversation and knowledge tab", async () => {
   setupFetch();
   const person = userEvent.setup();
   render(<HomePage />);
@@ -204,7 +291,7 @@ test("supports chat submission, creating new conversation, and switching to know
   await person.click(screen.getByRole("button", { name: "发送" }));
 
   expect(
-    await screen.findByText(/真实大模型 SSE 流式回复接口（\/chat\/stream）将在 Day 4 接入/)
+    await screen.findByText(/请先登录或注册账号，再发起真实 SSE 流式对话/)
   ).toBeTruthy();
 
   await person.click(screen.getByRole("button", { name: "新建对话" }));
@@ -383,4 +470,58 @@ test("restores authenticated session and usage summary from GET /auth/me on moun
 
   expect(await screen.findByText("200 tokens · 2 次")).toBeTruthy();
   expect(screen.getAllByText("学习者").length).toBeGreaterThan(0);
+});
+
+test("streams SSE assistant reply for authenticated user, logs trace, and deletes conversation", async () => {
+  const fetcher = setupFetch(201, success, {
+    me: {
+      status: 200,
+      body: { user: mockUser, request_id: "me-200" },
+    },
+    usageSummary: {
+      status: 200,
+      body: {
+        summary: {
+          request_count: 1,
+          prompt_tokens: 30,
+          completion_tokens: 18,
+          total_tokens: 48,
+          by_model: [],
+        },
+        request_id: "usage-after-stream",
+      },
+    },
+  });
+  const person = userEvent.setup();
+  render(<HomePage />);
+
+  expect(await screen.findByText("48 tokens · 1 次")).toBeTruthy();
+
+  const composer = screen.getByLabelText("输入消息");
+  await person.type(composer, "解释一下 SSE");
+  await person.click(screen.getByRole("button", { name: "发送" }));
+
+  expect(
+    await screen.findByText("SSE 是基于 HTTP 的单向流式推送协议。")
+  ).toBeTruthy();
+  expect(screen.getByText("模拟流")).toBeTruthy();
+  expect(screen.getByText("48 tokens")).toBeTruthy();
+
+  await person.click(screen.getByRole("button", { name: "查看请求链路" }));
+  expect(await screen.findByText("stream-req-1")).toBeTruthy();
+  await person.click(screen.getByRole("button", { name: "关闭调试抽屉" }));
+
+  const deleteBtn = screen.getByRole("button", { name: "删除会话 解释一下 SSE" });
+  await person.click(deleteBtn);
+
+  await waitFor(() => {
+    expect(
+      fetcher.mock.calls.some(
+        ([url, init]) =>
+          String(url).endsWith("/conversations/conv-server-1") &&
+          init?.method === "DELETE"
+      )
+    ).toBe(true);
+  });
+  expect(await screen.findByText("你好，今天想处理什么？")).toBeTruthy();
 });

@@ -1,22 +1,31 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createAgent } from "@ui-sdk/react/agent";
 import { Preferences, usePreference } from "@ui-sdk/react/preferences";
 import { Tabs } from "@ui-sdk/react/tabs";
 import { LoginDialog } from "@/components/auth/login-dialog";
 import { RegisterDialog } from "@/components/auth/register-dialog";
 import { DevInspectorDrawer } from "@/components/dev/dev-inspector-drawer";
-import { createId } from "@/lib/api";
+import {
+  createId,
+  formatApiError,
+  sanitizeApiResult,
+  streamSsePost,
+} from "@/lib/api";
 import { colorScheme } from "@/lib/theme";
 import {
   API_BASE,
   type ApiResult,
+  type BackendConversation,
+  type BackendMessage,
   type ChatMessage,
   type Conversation,
   type HealthSnapshot,
   type PublicUser,
   type RequestLogEntry,
+  type TokenUsage,
+  type TraceStep,
   type UsageSummary,
   type ViewMode,
 } from "@/lib/types";
@@ -31,6 +40,37 @@ function createInitialConversation(): Conversation {
     model: "gpt-4o-mini",
     updatedAt: new Date().toISOString(),
     messages: [],
+    persisted: false,
+    messagesLoaded: true,
+    messageCount: 0,
+  };
+}
+
+function mapBackendConversation(item: BackendConversation): Conversation {
+  return {
+    id: item.id,
+    title: item.title,
+    model: item.model ?? "gpt-4o-mini",
+    updatedAt: item.updated_at,
+    messages: [],
+    persisted: true,
+    messagesLoaded: false,
+    messageCount: item.message_count,
+  };
+}
+
+function mapBackendMessage(item: BackendMessage): ChatMessage {
+  const meta = item.metadata_json ?? undefined;
+  return {
+    id: item.id,
+    role: item.role === "tool" ? "assistant" : item.role,
+    content: item.content,
+    createdAt: item.created_at,
+    ragEnabled: meta?.rag_enabled,
+    provider: meta?.provider,
+    model: meta?.model,
+    usage: meta?.usage,
+    aborted: meta?.aborted,
   };
 }
 
@@ -43,6 +83,7 @@ export function WorkspaceShell() {
     useState<string>("conv-initial");
   const [draft, setDraft] = useState("");
   const [ragEnabled, setRagEnabled] = useState(true);
+  const [isStreaming, setIsStreaming] = useState(false);
   const [currentUser, setCurrentUser] = useState<PublicUser | null>(null);
   const [usageSummary, setUsageSummary] = useState<UsageSummary | null>(null);
   const [usageLoading, setUsageLoading] = useState(false);
@@ -56,10 +97,17 @@ export function WorkspaceShell() {
     error: false,
     checking: true,
   });
+  const abortControllerRef = useRef<AbortController | null>(null);
   const { value: themeValue } = usePreference(colorScheme);
 
   useEffect(() => {
     createAgent();
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
   }, []);
 
   const checkHealth = useCallback(async () => {
@@ -91,7 +139,7 @@ export function WorkspaceShell() {
         credentials: "include",
         cache: "no-store",
       });
-      const result: ApiResult = await response.json();
+      const result: ApiResult = sanitizeApiResult(await response.json());
       const durationMs = Math.round(performance.now() - started);
 
       if (recordInLogs) {
@@ -122,6 +170,68 @@ export function WorkspaceShell() {
     }
   }, []);
 
+  const loadConversationMessages = useCallback(
+    async (conversationId: string, trailingSystemMessage?: ChatMessage) => {
+      try {
+        const response = await fetch(
+          `${API_BASE}/conversations/${conversationId}/messages`,
+          {
+            credentials: "include",
+            cache: "no-store",
+          }
+        );
+        if (!response.ok) return;
+        const result: ApiResult = sanitizeApiResult(await response.json());
+        if (!Array.isArray(result.messages)) return;
+        const mapped = result.messages.map(mapBackendMessage);
+        if (trailingSystemMessage) {
+          mapped.push(trailingSystemMessage);
+        }
+        setConversations((prev) =>
+          prev.map((conv) =>
+            conv.id === conversationId
+              ? {
+                  ...conv,
+                  title: result.conversation?.title ?? conv.title,
+                  model: result.conversation?.model ?? conv.model,
+                  messages: mapped,
+                  messagesLoaded: true,
+                  messageCount: mapped.length,
+                }
+              : conv
+          )
+        );
+      } catch {
+        // Ignore transient fetch errors while loading conversation history.
+      }
+    },
+    []
+  );
+
+  const loadConversations = useCallback(
+    async (trailingSystemMessage?: ChatMessage) => {
+      try {
+        const response = await fetch(`${API_BASE}/conversations`, {
+          credentials: "include",
+          cache: "no-store",
+        });
+        if (!response.ok) return;
+        const result: ApiResult = sanitizeApiResult(await response.json());
+        if (!Array.isArray(result.conversations) || result.conversations.length === 0) {
+          return;
+        }
+        const mapped = result.conversations.map(mapBackendConversation);
+        setConversations(mapped);
+        const firstId = mapped[0].id;
+        setActiveConversationId(firstId);
+        void loadConversationMessages(firstId, trailingSystemMessage);
+      } catch {
+        // Ignore offline/initial probe errors.
+      }
+    },
+    [loadConversationMessages]
+  );
+
   useEffect(() => {
     void checkHealth();
   }, [checkHealth]);
@@ -139,6 +249,7 @@ export function WorkspaceShell() {
         if (!cancelled && data.user) {
           setCurrentUser(data.user);
           void fetchUsageSummary(false);
+          void loadConversations();
         }
       } catch {
         // Ignore offline/initial unauthenticated probe errors.
@@ -148,7 +259,7 @@ export function WorkspaceShell() {
     return () => {
       cancelled = true;
     };
-  }, [fetchUsageSummary]);
+  }, [fetchUsageSummary, loadConversations]);
 
   const activeConversation = useMemo(
     () =>
@@ -165,65 +276,435 @@ export function WorkspaceShell() {
     setConversations((prev) =>
       prev.map((conv) => {
         if (conv.id !== targetConvId) return conv;
+        const nextMessages = [...conv.messages, ...additions];
         return {
           ...conv,
           title: nextTitle ?? conv.title,
           updatedAt: new Date().toISOString(),
-          messages: [...conv.messages, ...additions],
+          messages: nextMessages,
+          messageCount: nextMessages.length,
         };
       })
     );
   }
 
-  function handleCreateConversation() {
+  function handleRequestLogged(log: RequestLogEntry) {
+    setRequestLogs((prev) => [log, ...prev]);
+    setSelectedLogId(log.id);
+  }
+
+  async function createPersistedConversation(
+    initialTitle?: string
+  ): Promise<Conversation | null> {
+    const started = performance.now();
+    try {
+      const response = await fetch(`${API_BASE}/conversations`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(initialTitle ? { title: initialTitle } : {}),
+      });
+      const result: ApiResult = sanitizeApiResult(await response.json());
+      const durationMs = Math.round(performance.now() - started);
+      handleRequestLogged({
+        id: createId("log"),
+        method: "POST",
+        path: "/conversations",
+        status: response.status,
+        durationMs,
+        timestamp: new Date().toISOString(),
+        requestSummary: { title: initialTitle ?? "新对话" },
+        result,
+      });
+      if (response.ok && result.conversation) {
+        return {
+          ...mapBackendConversation(result.conversation),
+          messagesLoaded: true,
+        };
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  async function handleCreateConversation() {
+    abortControllerRef.current?.abort();
+    setIsStreaming(false);
+
+    if (currentUser) {
+      const created = await createPersistedConversation();
+      if (created) {
+        setConversations((prev) => [created, ...prev]);
+        setActiveConversationId(created.id);
+        setActiveView("chat");
+        return;
+      }
+    }
+
     const nextConversation: Conversation = {
       id: createId("conv"),
       title: "新对话",
       model: "gpt-4o-mini",
       updatedAt: new Date().toISOString(),
       messages: [],
+      persisted: false,
+      messagesLoaded: true,
+      messageCount: 0,
     };
     setConversations((prev) => [nextConversation, ...prev]);
     setActiveConversationId(nextConversation.id);
     setActiveView("chat");
   }
 
-  function handleSendMessage(rawText: string) {
+  function handleSelectConversation(conversationId: string) {
+    setActiveConversationId(conversationId);
+    setActiveView("chat");
+    const target = conversations.find((item) => item.id === conversationId);
+    if (target?.persisted && !target.messagesLoaded) {
+      void loadConversationMessages(conversationId);
+    }
+  }
+
+  async function handleDeleteConversation(conversationId: string) {
+    if (conversationId === activeConversationId && isStreaming) {
+      abortControllerRef.current?.abort();
+      setIsStreaming(false);
+    }
+
+    const started = performance.now();
+    try {
+      const response = await fetch(`${API_BASE}/conversations/${conversationId}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      const result: ApiResult = sanitizeApiResult(await response.json());
+      handleRequestLogged({
+        id: createId("log"),
+        method: "DELETE",
+        path: `/conversations/${conversationId}`,
+        status: response.status,
+        durationMs: Math.round(performance.now() - started),
+        timestamp: new Date().toISOString(),
+        requestSummary: { conversation_id: conversationId },
+        result,
+      });
+      if (!response.ok) return;
+    } catch {
+      return;
+    }
+
+    let nextActiveId: string | null = null;
+    let shouldLoadNext = false;
+    setConversations((prev) => {
+      const remaining = prev.filter((item) => item.id !== conversationId);
+      if (remaining.length === 0) {
+        const fresh = createInitialConversation();
+        nextActiveId = fresh.id;
+        return [fresh];
+      }
+      if (conversationId === activeConversationId) {
+        nextActiveId = remaining[0].id;
+        shouldLoadNext = Boolean(
+          remaining[0].persisted && !remaining[0].messagesLoaded
+        );
+      }
+      return remaining;
+    });
+
+    if (nextActiveId) {
+      setActiveConversationId(nextActiveId);
+      if (shouldLoadNext) {
+        void loadConversationMessages(nextActiveId);
+      }
+    }
+  }
+
+  function handleStopStreaming() {
+    abortControllerRef.current?.abort();
+  }
+
+  async function handleSendMessage(rawText: string) {
     const content = rawText.trim();
-    if (!content || !activeConversation) return;
+    if (!content || !activeConversation || isStreaming) return;
+
+    setDraft("");
+    setActiveView("chat");
+
+    if (!currentUser) {
+      const now = new Date().toISOString();
+      appendMessages(activeConversation.id, [
+        {
+          id: createId("msg"),
+          role: "user",
+          content,
+          createdAt: now,
+        },
+        {
+          id: createId("msg"),
+          role: "system",
+          content:
+            "请先登录或注册账号，再发起真实 SSE 流式对话（后端接口受 JWT 鉴权与 Redis 限流保护）。",
+          createdAt: now,
+        },
+      ]);
+      return;
+    }
+
+    setIsStreaming(true);
+
+    let targetConvId = activeConversation.id;
+    let targetModel = activeConversation.model;
+    if (!activeConversation.persisted) {
+      const created = await createPersistedConversation();
+      if (!created) {
+        appendMessages(activeConversation.id, [
+          {
+            id: createId("msg"),
+            role: "system",
+            content: "创建服务端会话失败，请确认后端服务与数据库已就绪。",
+            createdAt: new Date().toISOString(),
+          },
+        ]);
+        setIsStreaming(false);
+        return;
+      }
+      const preservedMessages = activeConversation.messages;
+      targetConvId = created.id;
+      targetModel = created.model;
+      setConversations((prev) =>
+        prev.map((conv) =>
+          conv.id === activeConversation.id
+            ? {
+                ...created,
+                messages: preservedMessages,
+                messageCount: preservedMessages.length,
+              }
+            : conv
+        )
+      );
+      setActiveConversationId(created.id);
+    }
 
     const now = new Date().toISOString();
-    const userMessage: ChatMessage = {
-      id: createId("msg"),
-      role: "user",
-      content,
-      createdAt: now,
-    };
-    const assistantMessage: ChatMessage = {
-      id: createId("msg"),
-      role: "assistant",
-      content: `已记录你的提问（当前${ragEnabled ? "已开启知识库检索" : "纯对话模式"}）。目前已完成认证鉴权与 Token 用量统计底座，真实大模型 SSE 流式回复接口（/chat/stream）将在 Day 4 接入。`,
-      createdAt: now,
-      ragEnabled,
-    };
-
-    const nextTitle =
+    const userMsgId = createId("msg");
+    const assistantMsgId = createId("msg");
+    const optimisticTitle =
       activeConversation.title === "新对话"
-        ? content.slice(0, 18) + (content.length > 18 ? "…" : "")
+        ? content.slice(0, 24) + (content.length > 24 ? "…" : "")
         : undefined;
 
     appendMessages(
-      activeConversation.id,
-      [userMessage, assistantMessage],
-      nextTitle
+      targetConvId,
+      [
+        {
+          id: userMsgId,
+          role: "user",
+          content,
+          createdAt: now,
+        },
+        {
+          id: assistantMsgId,
+          role: "assistant",
+          content: "",
+          createdAt: now,
+          ragEnabled,
+          model: targetModel,
+          streaming: true,
+        },
+      ],
+      optimisticTitle
     );
-    setDraft("");
-    setActiveView("chat");
-  }
 
-  function handleRequestLogged(log: RequestLogEntry) {
-    setRequestLogs((prev) => [log, ...prev]);
-    setSelectedLogId(log.id);
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    const started = performance.now();
+    let streamRequestId: string | undefined;
+    let streamProvider: "openai-compatible" | "mock" | undefined;
+    let streamModel = targetModel;
+    let streamUsage: TokenUsage | undefined;
+    let chunkCount = 0;
+    let streamError: string | null = null;
+    let aborted = false;
+    let responseStatus = 200;
+
+    const updateAssistantMessage = (
+      updater: (msg: ChatMessage) => ChatMessage,
+      nextTitle?: string
+    ) => {
+      setConversations((prev) =>
+        prev.map((conv) => {
+          if (conv.id !== targetConvId) return conv;
+          return {
+            ...conv,
+            title: nextTitle ?? conv.title,
+            updatedAt: new Date().toISOString(),
+            messages: conv.messages.map((msg) =>
+              msg.id === assistantMsgId ? updater(msg) : msg
+            ),
+          };
+        })
+      );
+    };
+
+    try {
+      const outcome = await streamSsePost({
+        url: `${API_BASE}/conversations/${targetConvId}/messages/stream`,
+        body: { content, rag_enabled: ragEnabled },
+        signal: controller.signal,
+        onEvent: ({ event, data }) => {
+          if (event === "meta") {
+            if (typeof data.request_id === "string") {
+              streamRequestId = data.request_id;
+            }
+            if (
+              data.provider === "mock" ||
+              data.provider === "openai-compatible"
+            ) {
+              streamProvider = data.provider;
+            }
+            if (typeof data.model === "string") {
+              streamModel = data.model;
+            }
+            const nextTitle =
+              typeof data.conversation_title === "string"
+                ? data.conversation_title
+                : undefined;
+            updateAssistantMessage(
+              (msg) => ({
+                ...msg,
+                provider: streamProvider ?? msg.provider,
+                model: streamModel,
+              }),
+              nextTitle
+            );
+          } else if (event === "delta") {
+            const deltaText =
+              typeof data.content === "string" ? data.content : "";
+            if (deltaText) {
+              chunkCount += 1;
+              updateAssistantMessage((msg) => ({
+                ...msg,
+                content: msg.content + deltaText,
+              }));
+            }
+          } else if (event === "done") {
+            if (typeof data.request_id === "string") {
+              streamRequestId = data.request_id;
+            }
+            if (typeof data.chunk_count === "number") {
+              chunkCount = data.chunk_count;
+            }
+            if (data.usage && typeof data.usage === "object") {
+              streamUsage = data.usage as TokenUsage;
+            }
+          } else if (event === "error") {
+            streamError =
+              typeof data.detail === "string"
+                ? data.detail
+                : "流式生成过程中出现错误。";
+            if (typeof data.request_id === "string") {
+              streamRequestId = data.request_id;
+            }
+          }
+        },
+      });
+
+      responseStatus = outcome.status;
+      if (outcome.requestId && !streamRequestId) {
+        streamRequestId = outcome.requestId;
+      }
+
+      if (!outcome.ok) {
+        streamError = formatApiError(
+          outcome.errorResult ?? {},
+          `请求失败（HTTP ${outcome.status}）`,
+          outcome.retryAfter
+        );
+        if (outcome.status === 401) {
+          setCurrentUser(null);
+          setUsageSummary(null);
+        }
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        aborted = true;
+      } else {
+        responseStatus = 0;
+        streamError = "无法连接到流式对话服务，请检查后端是否已启动。";
+      }
+    } finally {
+      const durationMs = Math.round(performance.now() - started);
+      const logId = createId("log");
+      const traceSteps: TraceStep[] = [
+        {
+          event: "chat.stream.started",
+          elapsed_ms: 1,
+          statement: `model=${streamModel} provider=${streamProvider ?? "unknown"}`,
+        },
+      ];
+      if (aborted) {
+        traceSteps.push({
+          event: "chat.stream.aborted",
+          elapsed_ms: durationMs,
+          statement: `chunks=${chunkCount}`,
+        });
+      } else if (streamError) {
+        traceSteps.push({
+          event: "chat.stream.error",
+          elapsed_ms: durationMs,
+          statement: streamError,
+        });
+      } else {
+        traceSteps.push({
+          event: "chat.stream.completed",
+          elapsed_ms: durationMs,
+          statement: `chunks=${chunkCount} total_tokens=${streamUsage?.total_tokens ?? 0}`,
+        });
+      }
+
+      handleRequestLogged({
+        id: logId,
+        method: "POST",
+        path: `/conversations/${targetConvId}/messages/stream`,
+        status: responseStatus,
+        durationMs,
+        timestamp: new Date().toISOString(),
+        requestSummary: {
+          rag_enabled: ragEnabled,
+          prompt_length: content.length,
+        },
+        result: {
+          request_id: streamRequestId,
+          provider: streamProvider,
+          model: streamModel,
+          chunk_count: chunkCount,
+          usage: streamUsage,
+          detail: streamError ?? undefined,
+          trace: traceSteps,
+        },
+      });
+
+      updateAssistantMessage((msg) => ({
+        ...msg,
+        content: streamError
+          ? msg.content
+            ? `${msg.content}\n\n[错误] ${streamError}`
+            : `[错误] ${streamError}`
+          : msg.content || (aborted ? "（已手动停止生成）" : ""),
+        streaming: false,
+        aborted,
+        usage: streamUsage,
+        requestLogId: logId,
+      }));
+
+      abortControllerRef.current = null;
+      setIsStreaming(false);
+      if (!streamError || aborted) {
+        void fetchUsageSummary(false);
+      }
+    }
   }
 
   function recordAuthEvent(
@@ -233,19 +714,19 @@ export function WorkspaceShell() {
   ) {
     setCurrentUser(user);
     handleRequestLogged(log);
+    const systemMsg: ChatMessage = {
+      id: createId("msg"),
+      role: "system",
+      content,
+      createdAt: new Date().toISOString(),
+      requestLogId: log.id,
+    };
     if (activeConversation) {
-      appendMessages(activeConversation.id, [
-        {
-          id: createId("msg"),
-          role: "system",
-          content,
-          createdAt: new Date().toISOString(),
-          requestLogId: log.id,
-        },
-      ]);
+      appendMessages(activeConversation.id, [systemMsg]);
     }
     setActiveView("chat");
     void fetchUsageSummary(false);
+    void loadConversations(systemMsg);
   }
 
   function handleRegistered(user: PublicUser, log: RequestLogEntry) {
@@ -267,6 +748,9 @@ export function WorkspaceShell() {
   }
 
   async function handleLogout() {
+    abortControllerRef.current?.abort();
+    setIsStreaming(false);
+
     const started = performance.now();
     try {
       const response = await fetch(`${API_BASE}/auth/logout`, {
@@ -285,17 +769,19 @@ export function WorkspaceShell() {
         result,
       };
       handleRequestLogged(logEntry);
-      if (activeConversation) {
-        appendMessages(activeConversation.id, [
-          {
-            id: createId("msg"),
-            role: "system",
-            content: "已退出当前账号，登录 Cookie 已清除。",
-            createdAt: new Date().toISOString(),
-            requestLogId: logEntry.id,
-          },
-        ]);
-      }
+      const fresh = createInitialConversation();
+      fresh.messages = [
+        {
+          id: createId("msg"),
+          role: "system",
+          content: "已退出当前账号，登录 Cookie 已清除。",
+          createdAt: new Date().toISOString(),
+          requestLogId: logEntry.id,
+        },
+      ];
+      fresh.messageCount = 1;
+      setConversations([fresh]);
+      setActiveConversationId(fresh.id);
     } finally {
       setCurrentUser(null);
       setUsageSummary(null);
@@ -331,11 +817,9 @@ export function WorkspaceShell() {
             themeValue={themeValue}
             health={health}
             logCount={requestLogs.length}
-            onCreateConversation={handleCreateConversation}
-            onSelectConversation={(id) => {
-              setActiveConversationId(id);
-              setActiveView("chat");
-            }}
+            onCreateConversation={() => void handleCreateConversation()}
+            onSelectConversation={handleSelectConversation}
+            onDeleteConversation={(id) => void handleDeleteConversation(id)}
             onOpenLogin={() => setLoginOpen(true)}
             onOpenRegister={() => setRegisterOpen(true)}
             onLogout={() => void handleLogout()}
@@ -349,9 +833,11 @@ export function WorkspaceShell() {
               currentUser={currentUser}
               ragEnabled={ragEnabled}
               draft={draft}
+              isStreaming={isStreaming}
               onRagChange={setRagEnabled}
               onDraftChange={setDraft}
-              onSendMessage={handleSendMessage}
+              onSendMessage={(text) => void handleSendMessage(text)}
+              onStopStreaming={handleStopStreaming}
               onOpenLogin={() => setLoginOpen(true)}
               onOpenRegister={() => setRegisterOpen(true)}
               onOpenInspectorForLog={(logId) => openInspectorForLog(logId)}

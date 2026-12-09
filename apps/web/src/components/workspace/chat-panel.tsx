@@ -25,9 +25,11 @@ type ChatPanelProps = {
   currentUser: PublicUser | null;
   ragEnabled: boolean;
   draft: string;
+  isStreaming: boolean;
   onRagChange: (enabled: boolean) => void;
   onDraftChange: (value: string) => void;
   onSendMessage: (text: string) => void;
+  onStopStreaming: () => void;
   onOpenLogin: () => void;
   onOpenRegister: () => void;
   onOpenInspectorForLog: (logId: string) => void;
@@ -38,15 +40,18 @@ export function ChatPanel({
   currentUser,
   ragEnabled,
   draft,
+  isStreaming,
   onRagChange,
   onDraftChange,
   onSendMessage,
+  onStopStreaming,
   onOpenLogin,
   onOpenRegister,
   onOpenInspectorForLog,
 }: ChatPanelProps) {
   function handleComposerSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isStreaming) return;
     onSendMessage(draft);
   }
 
@@ -57,7 +62,9 @@ export function ChatPanel({
       !event.nativeEvent.isComposing
     ) {
       event.preventDefault();
-      onSendMessage(draft);
+      if (!isStreaming) {
+        onSendMessage(draft);
+      }
     }
   }
 
@@ -153,13 +160,43 @@ export function ChatPanel({
                               : "AI 助手"}
                           </span>
                           {message.role === "assistant" &&
+                            message.provider === "mock" && (
+                              <span className="provider-tag">模拟流</span>
+                            )}
+                          {message.role === "assistant" &&
                             typeof message.ragEnabled === "boolean" && (
                               <span className="rag-tag">
                                 {message.ragEnabled ? "RAG 已启用" : "纯模型"}
                               </span>
                             )}
+                          {message.role === "assistant" && message.streaming && (
+                            <span className="streaming-tag">生成中…</span>
+                          )}
+                          {message.role === "assistant" && message.aborted && (
+                            <span className="aborted-tag">已停止</span>
+                          )}
+                          {message.role === "assistant" &&
+                            message.usage &&
+                            message.usage.total_tokens > 0 && (
+                              <span className="usage-tag">
+                                {message.usage.total_tokens} tokens
+                              </span>
+                            )}
+                          {message.role === "assistant" && message.requestLogId && (
+                            <Button
+                              className="inline-link-btn"
+                              onClick={() =>
+                                onOpenInspectorForLog(message.requestLogId!)
+                              }
+                            >
+                              查看请求链路
+                            </Button>
+                          )}
                         </header>
-                        <p>{message.content}</p>
+                        <p>
+                          {message.content ||
+                            (message.streaming ? "正在连接模型并生成回复…" : "")}
+                        </p>
                       </article>
                     )}
                   </li>
@@ -189,17 +226,31 @@ export function ChatPanel({
           />
           <div className="composer-toolbar">
             <span className="composer-hint">
-              {ragEnabled
-                ? "将优先检索 pgvector 知识库片段"
-                : "未启用知识库检索"}
+              {isStreaming
+                ? "SSE 流式生成中，可随时停止"
+                : !currentUser
+                  ? "登录后开启真实 SSE 流式对话与历史持久化"
+                  : ragEnabled
+                    ? "将优先检索 pgvector 知识库片段"
+                    : "未启用知识库检索"}
             </span>
-            <Button
-              className="send-btn"
-              type="submit"
-              disabled={draft.trim().length === 0}
-            >
-              发送
-            </Button>
+            {isStreaming ? (
+              <Button
+                className="stop-btn"
+                type="button"
+                onClick={onStopStreaming}
+              >
+                停止生成
+              </Button>
+            ) : (
+              <Button
+                className="send-btn"
+                type="submit"
+                disabled={draft.trim().length === 0}
+              >
+                发送
+              </Button>
+            )}
           </div>
         </form>
       </div>

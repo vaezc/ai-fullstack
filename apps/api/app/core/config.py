@@ -28,6 +28,15 @@ class Settings(BaseSettings):
     rate_limit_api_requests: int = 60
     rate_limit_api_window_seconds: int = 60
 
+    llm_api_base: str = "https://api.openai.com/v1"
+    llm_api_key: str = ""
+    llm_model: str = "gpt-4o-mini"
+    llm_timeout_seconds: float = 60.0
+    llm_context_messages: int = 20
+    llm_system_prompt: str = (
+        "You are a helpful AI Full-Stack assistant. Answer clearly and concisely."
+    )
+
     model_config = SettingsConfigDict(
         env_file=ROOT_ENV_FILE,
         env_file_encoding="utf-8",

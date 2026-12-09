@@ -1,0 +1,444 @@
+import asyncio
+import json
+import time
+import uuid
+from datetime import datetime, timezone
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
+from sqlalchemy import desc, func, select, update
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import get_settings
+from app.core.deps import require_authenticated_user
+from app.core.observability import current_trace, record_step, trace_payload
+from app.db.session import async_session_factory, get_db
+from app.models import Conversation, Message, TokenUsageLog, User
+from app.schemas.chat import (
+    ChatStreamRequest,
+    ConversationCreate,
+    ConversationDeleteResponse,
+    ConversationListResponse,
+    ConversationRead,
+    ConversationResponse,
+    MessageListResponse,
+    MessageRead,
+)
+from app.services.llm import (
+    LLMError,
+    LLMUsage,
+    estimate_messages_tokens,
+    estimate_tokens,
+    resolve_provider,
+    stream_chat_completion,
+)
+
+router = APIRouter(prefix="/conversations", tags=["chat"])
+
+DEFAULT_CONVERSATION_TITLES = {"新对话", "New Conversation"}
+
+
+def _format_sse(event_name: str, data: dict[str, Any]) -> str:
+    return f"event: {event_name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def _derive_title(content: str) -> str:
+    single_line = " ".join(content.split())
+    if len(single_line) <= 24:
+        return single_line
+    return f"{single_line[:24]}…"
+
+
+async def _persist_assistant_result(
+    *,
+    user_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    content: str,
+    model: str,
+    provider: str,
+    rag_enabled: bool,
+    aborted: bool,
+    usage: LLMUsage,
+) -> uuid.UUID:
+    """Persist assistant reply and token usage in a fresh short-lived DB transaction."""
+    async with async_session_factory() as persist_session:
+        assistant_message = Message(
+            conversation_id=conversation_id,
+            role="assistant",
+            content=content,
+            metadata_json={
+                "model": model,
+                "provider": provider,
+                "rag_enabled": rag_enabled,
+                "aborted": aborted,
+                "usage": {
+                    "prompt_tokens": usage.prompt_tokens,
+                    "completion_tokens": usage.completion_tokens,
+                    "total_tokens": usage.total_tokens,
+                },
+            },
+        )
+        persist_session.add(assistant_message)
+        await persist_session.flush()
+
+        usage_log = TokenUsageLog(
+            user_id=user_id,
+            conversation_id=conversation_id,
+            message_id=assistant_message.id,
+            model=model,
+            prompt_tokens=usage.prompt_tokens,
+            completion_tokens=usage.completion_tokens,
+            total_tokens=usage.total_tokens,
+        )
+        persist_session.add(usage_log)
+        await persist_session.execute(
+            update(Conversation)
+            .where(Conversation.id == conversation_id)
+            .values(updated_at=datetime.now(timezone.utc))
+        )
+        await persist_session.commit()
+        return assistant_message.id
+
+
+@router.get("", response_model=ConversationListResponse, response_model_exclude_none=True)
+async def list_conversations(
+    current_user: Annotated[User, Depends(require_authenticated_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+):
+    """List conversations owned by the authenticated user ordered by latest update."""
+    stmt = (
+        select(
+            Conversation,
+            func.count(Message.id).label("message_count"),
+        )
+        .outerjoin(Message, Message.conversation_id == Conversation.id)
+        .where(Conversation.user_id == current_user.id)
+        .group_by(Conversation.id)
+        .order_by(Conversation.updated_at.desc(), Conversation.created_at.desc())
+    )
+    rows = (await session.execute(stmt)).all()
+    conversations = [
+        ConversationRead(
+            id=conv.id,
+            title=conv.title,
+            model=conv.model,
+            created_at=conv.created_at,
+            updated_at=conv.updated_at,
+            message_count=int(message_count),
+        )
+        for conv, message_count in rows
+    ]
+    record_step("conversation.listed")
+    return {"conversations": conversations, **trace_payload()}
+
+
+@router.post(
+    "",
+    status_code=201,
+    response_model=ConversationResponse,
+    response_model_exclude_none=True,
+)
+async def create_conversation(
+    payload: ConversationCreate,
+    current_user: Annotated[User, Depends(require_authenticated_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Create a new persistent conversation owned by the authenticated user."""
+    settings = get_settings()
+    title = (payload.title or "").strip() or "新对话"
+    model = (payload.model or "").strip() or settings.llm_model
+
+    conversation = Conversation(
+        user_id=current_user.id,
+        title=title,
+        model=model,
+    )
+    try:
+        session.add(conversation)
+        await session.flush()
+        await session.commit()
+        await session.refresh(conversation)
+    except (SQLAlchemyError, OSError):
+        try:
+            await session.rollback()
+        except (SQLAlchemyError, OSError):
+            pass
+        raise HTTPException(status_code=503, detail="数据库暂时不可用，请稍后重试。") from None
+
+    record_step("conversation.created")
+    return {
+        "conversation": ConversationRead(
+            id=conversation.id,
+            title=conversation.title,
+            model=conversation.model,
+            created_at=conversation.created_at,
+            updated_at=conversation.updated_at,
+            message_count=0,
+        ),
+        **trace_payload(),
+    }
+
+
+@router.delete(
+    "/{conversation_id}",
+    response_model=ConversationDeleteResponse,
+    response_model_exclude_none=True,
+)
+async def delete_conversation(
+    conversation_id: uuid.UUID,
+    current_user: Annotated[User, Depends(require_authenticated_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Delete a conversation owned by the authenticated user (messages cascade, usage logs preserved)."""
+    stmt = select(Conversation).where(
+        Conversation.id == conversation_id,
+        Conversation.user_id == current_user.id,
+    )
+    conversation = (await session.execute(stmt)).scalar_one_or_none()
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="会话不存在或无权访问。")
+
+    try:
+        await session.delete(conversation)
+        await session.commit()
+    except (SQLAlchemyError, OSError):
+        try:
+            await session.rollback()
+        except (SQLAlchemyError, OSError):
+            pass
+        raise HTTPException(status_code=503, detail="数据库暂时不可用，请稍后重试。") from None
+
+    record_step("conversation.deleted")
+    return {"ok": True, "conversation_id": conversation_id, **trace_payload()}
+
+
+@router.get(
+    "/{conversation_id}/messages",
+    response_model=MessageListResponse,
+    response_model_exclude_none=True,
+)
+async def list_messages(
+    conversation_id: uuid.UUID,
+    current_user: Annotated[User, Depends(require_authenticated_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Return ordered messages for a conversation owned by the authenticated user."""
+    conv_stmt = select(Conversation).where(
+        Conversation.id == conversation_id,
+        Conversation.user_id == current_user.id,
+    )
+    conversation = (await session.execute(conv_stmt)).scalar_one_or_none()
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="会话不存在或无权访问。")
+
+    msg_stmt = (
+        select(Message)
+        .where(Message.conversation_id == conversation.id)
+        .order_by(Message.created_at.asc(), Message.id.asc())
+    )
+    messages = (await session.execute(msg_stmt)).scalars().all()
+    record_step("messages.listed")
+    return {
+        "conversation": ConversationRead(
+            id=conversation.id,
+            title=conversation.title,
+            model=conversation.model,
+            created_at=conversation.created_at,
+            updated_at=conversation.updated_at,
+            message_count=len(messages),
+        ),
+        "messages": [MessageRead.model_validate(item) for item in messages],
+        **trace_payload(),
+    }
+
+
+@router.post("/{conversation_id}/messages/stream")
+async def stream_message(
+    conversation_id: uuid.UUID,
+    payload: ChatStreamRequest,
+    request: Request,
+    current_user: Annotated[User, Depends(require_authenticated_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Persist user message, stream LLM response via SSE, then persist assistant reply and token usage."""
+    trimmed = payload.content.strip()
+    if not trimmed:
+        raise HTTPException(status_code=422, detail="消息内容不能为空。")
+
+    conv_stmt = select(Conversation).where(
+        Conversation.id == conversation_id,
+        Conversation.user_id == current_user.id,
+    )
+    conversation = (await session.execute(conv_stmt)).scalar_one_or_none()
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="会话不存在或无权访问。")
+
+    settings = get_settings()
+    effective_model = (payload.model or "").strip() or conversation.model or settings.llm_model
+    provider = resolve_provider(settings)
+
+    if conversation.title in DEFAULT_CONVERSATION_TITLES:
+        conversation.title = _derive_title(trimmed)
+    conversation.model = effective_model
+    conversation.updated_at = datetime.now(timezone.utc)
+
+    user_message = Message(
+        conversation_id=conversation.id,
+        role="user",
+        content=trimmed,
+        metadata_json={"rag_enabled": payload.rag_enabled},
+    )
+
+    try:
+        session.add(user_message)
+        await session.flush()
+        await session.commit()
+    except (SQLAlchemyError, OSError):
+        try:
+            await session.rollback()
+        except (SQLAlchemyError, OSError):
+            pass
+        raise HTTPException(status_code=503, detail="数据库暂时不可用，请稍后重试。") from None
+
+    history_stmt = (
+        select(Message)
+        .where(Message.conversation_id == conversation.id)
+        .order_by(desc(Message.created_at), desc(Message.id))
+        .limit(settings.llm_context_messages)
+    )
+    recent_messages = list(reversed((await session.execute(history_stmt)).scalars().all()))
+
+    prompt_messages: list[dict[str, str]] = [
+        {"role": "system", "content": settings.llm_system_prompt}
+    ]
+    for item in recent_messages:
+        if item.role in {"user", "assistant"}:
+            prompt_messages.append({"role": item.role, "content": item.content})
+
+    conversation_title = conversation.title
+    user_message_id = user_message.id
+    user_id = current_user.id
+
+    # Release the request-scoped DB session before holding the HTTP stream open.
+    await session.close()
+
+    trace = current_trace.get()
+    request_id = trace.request_id if trace is not None else uuid.uuid4().hex[:12]
+
+    async def event_stream():
+        started = time.perf_counter()
+        parts: list[str] = []
+        chunk_count = 0
+        final_model = effective_model
+        final_usage: LLMUsage | None = None
+        was_aborted = False
+        stream_error: str | None = None
+
+        yield _format_sse(
+            "meta",
+            {
+                "request_id": request_id,
+                "conversation_id": str(conversation_id),
+                "conversation_title": conversation_title,
+                "user_message_id": str(user_message_id),
+                "model": effective_model,
+                "provider": provider,
+                "rag_enabled": payload.rag_enabled,
+            },
+        )
+
+        try:
+            async for chunk in stream_chat_completion(
+                messages=prompt_messages,
+                model=effective_model,
+                settings=settings,
+                rag_enabled=payload.rag_enabled,
+            ):
+                if await request.is_disconnected():
+                    was_aborted = True
+                    break
+
+                if chunk.model:
+                    final_model = chunk.model
+                if chunk.delta:
+                    parts.append(chunk.delta)
+                    chunk_count += 1
+                    yield _format_sse("delta", {"content": chunk.delta})
+                if chunk.usage is not None:
+                    final_usage = chunk.usage
+        except asyncio.CancelledError:
+            was_aborted = True
+            raise
+        except LLMError as exc:
+            stream_error = str(exc)
+            yield _format_sse(
+                "error",
+                {
+                    "detail": stream_error,
+                    "request_id": request_id,
+                },
+            )
+        finally:
+            full_content = "".join(parts).strip()
+            assistant_message_id: uuid.UUID | None = None
+            if full_content:
+                if final_usage is None:
+                    prompt_tokens = estimate_messages_tokens(prompt_messages)
+                    completion_tokens = estimate_tokens(full_content)
+                    final_usage = LLMUsage(
+                        prompt_tokens=prompt_tokens,
+                        completion_tokens=completion_tokens,
+                        total_tokens=prompt_tokens + completion_tokens,
+                    )
+                try:
+                    assistant_message_id = await asyncio.shield(
+                        _persist_assistant_result(
+                            user_id=user_id,
+                            conversation_id=conversation_id,
+                            content=full_content,
+                            model=final_model,
+                            provider=provider,
+                            rag_enabled=payload.rag_enabled,
+                            aborted=was_aborted,
+                            usage=final_usage,
+                        )
+                    )
+                except Exception:
+                    assistant_message_id = None
+
+        if not was_aborted and stream_error is None:
+            usage_payload = (
+                {
+                    "prompt_tokens": final_usage.prompt_tokens,
+                    "completion_tokens": final_usage.completion_tokens,
+                    "total_tokens": final_usage.total_tokens,
+                }
+                if final_usage is not None
+                else {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+            )
+            yield _format_sse(
+                "done",
+                {
+                    "message_id": str(assistant_message_id) if assistant_message_id else None,
+                    "conversation_id": str(conversation_id),
+                    "conversation_title": conversation_title,
+                    "model": final_model,
+                    "provider": provider,
+                    "usage": usage_payload,
+                    "chunk_count": chunk_count,
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+                    "request_id": request_id,
+                },
+            )
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )

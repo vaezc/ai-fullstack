@@ -73,6 +73,13 @@ FROM users WHERE id = '响应中的用户 UUID';
 - 基于 Redis Lua 原子计数提供固定窗口限流，正常返回 `X-RateLimit-Limit` / `X-RateLimit-Remaining` / `X-RateLimit-Reset`，超限返回 `429` 与 `Retry-After`（Redis 异常时 fail-open 降级放行并记录 `trace`）。
 - 提供 `GET /usage/summary` 与 `POST /usage/records` 按当前登录用户聚合与写入 `token_usage_logs`；前端工作台启动时通过 `GET /auth/me` 自动恢复登录态并展示个人 Token 用量与退出登录入口。
 
+## Day 4：OpenAI 兼容 LLM、SSE 流式对话与会话持久化
+
+- 后端新增 `apps/api/app/services/llm.py` 与 `apps/api/app/routers/chat.py`，提供 `GET/POST/DELETE /conversations`、`GET /conversations/{id}/messages` 与 `POST /conversations/{id}/messages/stream`（`text/event-stream` + `X-Accel-Buffering: no`）。
+- 全部会话与流式接口均受 `require_authenticated_user` 保护（JWT + Redis 限流）并按 `user_id` 严格隔离；流式接口采用“流前短事务写用户消息并释放连接 → 流中纯异步推字 → 流结束/中断后独立短事务写助手回复与真实 `TokenUsageLog`”的两段式落盘策略。
+- 在 `.env` 配置 `LLM_API_BASE`、`LLM_API_KEY`、`LLM_MODEL` 后可直连任意 OpenAI 兼容模型；`LLM_API_KEY` 留空时自动回退到带 `provider: "mock"` 明确标记的本地模拟流，便于零成本联调打字机效果、停止生成与 Token 记账。
+- 前端工作台通过 `fetch` + `ReadableStream` + `AbortController` 接入真实流式对话、侧边栏历史会话管理（新建/切换/删除）与用量自动刷新。
+
 ## 7 天演进路线
 
 - Day 1：Monorepo 骨架 + Docker (`pgvector` / `redis`) + 前后端 `/health` 联调

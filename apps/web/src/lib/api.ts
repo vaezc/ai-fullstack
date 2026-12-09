@@ -67,3 +67,119 @@ export async function postJsonWithLog(options: {
 
   return { response, result, logEntry };
 }
+
+export type SseEvent = {
+  event: string;
+  data: Record<string, unknown>;
+};
+
+function parseSseBlock(block: string): SseEvent | null {
+  const lines = block.split(/\r?\n/);
+  let eventName = "message";
+  const dataLines: string[] = [];
+
+  for (const line of lines) {
+    if (!line || line.startsWith(":")) continue;
+    if (line.startsWith("event:")) {
+      eventName = line.slice("event:".length).trim() || "message";
+    } else if (line.startsWith("data:")) {
+      dataLines.push(line.slice("data:".length).trim());
+    }
+  }
+
+  if (dataLines.length === 0) return null;
+  try {
+    const parsed = JSON.parse(dataLines.join("\n"));
+    if (parsed && typeof parsed === "object") {
+      return { event: eventName, data: parsed as Record<string, unknown> };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export async function streamSsePost(options: {
+  url: string;
+  body: Record<string, unknown>;
+  signal: AbortSignal;
+  onEvent: (event: SseEvent) => void;
+}): Promise<{
+  ok: boolean;
+  status: number;
+  requestId: string | null;
+  retryAfter: string | null;
+  errorResult?: ApiResult;
+}> {
+  const response = await fetch(options.url, {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+    },
+    body: JSON.stringify(options.body),
+    signal: options.signal,
+  });
+
+  const requestId = response.headers.get("X-Request-ID");
+  const retryAfter = response.headers.get("Retry-After");
+
+  if (!response.ok) {
+    let errorResult: ApiResult = {};
+    try {
+      const raw: RawApiResult = await response.json();
+      errorResult = sanitizeApiResult(raw);
+    } catch {
+      errorResult = { detail: `请求失败（HTTP ${response.status}）` };
+    }
+    return {
+      ok: false,
+      status: response.status,
+      requestId: errorResult.request_id ?? requestId,
+      retryAfter,
+      errorResult,
+    };
+  }
+
+  if (!response.body) {
+    const text = await response.text();
+    for (const block of text.split(/\r?\n\r?\n/)) {
+      const parsed = parseSseBlock(block.trim());
+      if (parsed) options.onEvent(parsed);
+    }
+    return { ok: true, status: response.status, requestId, retryAfter };
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const parts = buffer.split(/\r?\n\r?\n/);
+      buffer = parts.pop() ?? "";
+
+      for (const block of parts) {
+        const parsed = parseSseBlock(block.trim());
+        if (parsed) options.onEvent(parsed);
+      }
+    }
+
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      for (const block of buffer.split(/\r?\n\r?\n/)) {
+        const parsed = parseSseBlock(block.trim());
+        if (parsed) options.onEvent(parsed);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  return { ok: true, status: response.status, requestId, retryAfter };
+}

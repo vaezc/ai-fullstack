@@ -66,6 +66,24 @@ JSON 请求 `{"email":"learner@example.com","password":"..."}`（受基于 IP �
 - `GET /usage/summary`：返回当前用户的聚合统计 `{ "summary": { "request_count", "prompt_tokens", "completion_tokens", "total_tokens", "by_model": [...] }, "request_id": "..." }`。
 - `POST /usage/records`（`201`）：写入一条 `token_usage_logs` 记录，请求 `{"model": "gpt-4o-mini", "prompt_tokens": 100, "completion_tokens": 50}`，`total_tokens` 由后端计算落库。
 
+## 会话持久化与 SSE 流式对话（Day 4）
+
+所有接口均受 `require_authenticated_user` 保护（未登录返回 `401`，超限返回 `429`），并按 `current_user.id` 严格隔离数据（访问他人会话返回 `404`）。
+
+- `GET /conversations`：按 `updated_at DESC` 返回当前用户会话列表及每条会话的 `message_count`。
+- `POST /conversations`（`201`）：创建新会话，请求体可选 `{"title"?: "...", "model"?: "..."}`。
+- `DELETE /conversations/{conversation_id}`：删除会话并级联删除消息，保留 `token_usage_logs` 账单记录（`conversation_id` 置空）。
+- `GET /conversations/{conversation_id}/messages`：按时间顺序返回指定会话的历史消息。
+- `POST /conversations/{conversation_id}/messages/stream`：
+  - 请求体：`{"content": "...", "rag_enabled": false, "model"?: "..."}`
+  - 响应：`Content-Type: text/event-stream`、`Cache-Control: no-cache, no-transform`、`X-Accel-Buffering: no`
+  - SSE 事件约定：
+    - `event: meta`：`{"request_id", "conversation_id", "conversation_title", "user_message_id", "model", "provider": "openai-compatible" | "mock", "rag_enabled"}`
+    - `event: delta`：`{"content": "增量文本片段"}`（多次推送）
+    - `event: done`：`{"message_id", "conversation_id", "conversation_title", "model", "provider", "usage": {"prompt_tokens", "completion_tokens", "total_tokens"}, "chunk_count", "duration_ms", "request_id"}`
+    - `event: error`：`{"detail": "错误信息", "request_id"}`
+  - 行为说明：当 `.env` 中 `LLM_API_KEY` 留空时，自动回退到带 `provider: "mock"` 明确标记的本地模拟流；配置真实 Key 后直连 OpenAI 兼容 `/chat/completions` 接口。流结束或前端 `AbortController` 断流时，后端使用独立短事务落盘助手回复与真实 `TokenUsageLog`。
+
 ## 健康与就绪检查
 
 ### `GET /health`（Liveness）

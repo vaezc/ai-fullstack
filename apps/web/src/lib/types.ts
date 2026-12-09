@@ -39,13 +39,50 @@ export type ValidationDetail = {
   type?: string;
 };
 
+export type TokenUsage = {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+};
+
+export type BackendConversation = {
+  id: string;
+  title: string;
+  model: string | null;
+  created_at: string;
+  updated_at: string;
+  message_count: number;
+};
+
+export type BackendMessage = {
+  id: string;
+  conversation_id: string;
+  role: "system" | "user" | "assistant" | "tool";
+  content: string;
+  metadata_json?: {
+    model?: string;
+    provider?: "openai-compatible" | "mock";
+    rag_enabled?: boolean;
+    aborted?: boolean;
+    usage?: TokenUsage;
+  } | null;
+  created_at: string;
+};
+
 export type ApiResult = {
   request_id?: string;
   trace?: TraceStep[];
   user?: PublicUser;
   summary?: UsageSummary;
+  conversation?: BackendConversation;
+  conversations?: BackendConversation[];
+  messages?: BackendMessage[];
   ok?: boolean;
   detail?: string | ValidationDetail[];
+  provider?: "openai-compatible" | "mock";
+  model?: string;
+  chunk_count?: number;
+  usage?: TokenUsage;
 };
 
 export type RequestLogEntry = {
@@ -66,6 +103,11 @@ export type ChatMessage = {
   createdAt: string;
   requestLogId?: string;
   ragEnabled?: boolean;
+  provider?: "openai-compatible" | "mock";
+  model?: string;
+  usage?: TokenUsage;
+  streaming?: boolean;
+  aborted?: boolean;
 };
 
 export type Conversation = {
@@ -74,6 +116,9 @@ export type Conversation = {
   model: string;
   updatedAt: string;
   messages: ChatMessage[];
+  persisted?: boolean;
+  messagesLoaded?: boolean;
+  messageCount?: number;
 };
 
 export type HealthSnapshot = {
@@ -106,4 +151,12 @@ export const TRACE_STAGE_LABELS: Record<string, [string, string]> = {
   "rate_limit.bypassed": ["Redis 不可用，限流降级放行", "core/rate_limit.py · check_rate_limit"],
   "usage.recorded": ["Token 用量已写入数据库", "routers/usage.py · create_usage_record"],
   "usage.summarized": ["Token 用量聚合统计完成", "routers/usage.py · read_usage_summary"],
+  "conversation.created": ["新会话已写入 PostgreSQL", "routers/chat.py · create_conversation"],
+  "conversation.listed": ["已拉取当前用户历史会话列表", "routers/chat.py · list_conversations"],
+  "conversation.deleted": ["会话已删除（用量账单已保留）", "routers/chat.py · delete_conversation"],
+  "messages.listed": ["已加载该会话历史消息", "routers/chat.py · list_messages"],
+  "chat.stream.started": ["已建立 SSE 流式连接", "routers/chat.py · stream_message"],
+  "chat.stream.completed": ["SSE 流式输出完成并已落库", "routers/chat.py · stream_message"],
+  "chat.stream.aborted": ["前端中止 SSE 流式生成", "lib/api.ts · AbortController"],
+  "chat.stream.error": ["SSE 流式输出遇到错误", "routers/chat.py · stream_message"],
 };
