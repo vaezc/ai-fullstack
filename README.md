@@ -108,6 +108,21 @@ JWT_SECRET="$(openssl rand -hex 32)" docker compose -f docker-compose.prod.yml u
 apps/api/.venv/bin/python scripts/load_test.py --base-url http://127.0.0.1:8000
 ```
 
+## Day 7：冷启动端到端验收
+
+- 新增冷启动全链路验收脚本 `scripts/e2e_smoke.py`，针对从空库启动的生产容器栈（经由 Nginx `:8080`）自动验证 7 项核心能力：
+  1. 前端 `GET /` 与后端 `GET /api/health/ready`（校验 `env=production`、Postgres 与 Redis 就绪）
+  2. 注册 → 登录（`HttpOnly` Cookie + Bearer JWT）→ `/auth/me`
+  3. 知识库文档入库与 `pgvector` 向量召回
+  4. 会话创建、SSE RAG 流式对话（`meta.citations` + `delta` + `done`）与数据库持久化
+  5. Persistent Agent：敏感写入 `event: interrupt` 挂起 → `POST /api/agent/runs/{id}/resume` 批准 → 跨会话长期记忆召回
+  6. 跨用户数据隔离（用户 B 访问/删除用户 A 资源返回 `404`）
+  7. 删除会话后 Token 用量账单完整保留（`ON DELETE SET NULL`）
+
+```bash
+apps/api/.venv/bin/python scripts/e2e_smoke.py --base-url http://127.0.0.1:8080 --expect-env production
+```
+
 ## 7 天演进路线
 
 - Day 1：Monorepo 骨架 + Docker (`pgvector` / `redis`) + 前后端 `/health` 联调

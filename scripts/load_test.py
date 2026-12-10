@@ -141,7 +141,7 @@ async def run_single_sse(
                 "Authorization": f"Bearer {token}",
                 "Accept": "text/event-stream",
             },
-            json={"content": prompt, "use_rag": False},
+            json={"content": prompt, "rag_enabled": False},
         ) as resp:
             if resp.status_code != 200:
                 body = (await resp.aread()).decode("utf-8", errors="ignore")
