@@ -99,7 +99,7 @@ export function RegisterDialog({
         setLastRequestId(result.request_id ?? null);
       }
     } catch {
-      setError("无法连接后端或读取响应，请确认 API 已启动后重试。");
+      setError("无法连接服务器，请稍后重试。");
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -114,7 +114,7 @@ export function RegisterDialog({
           <div>
             <DialogTitle className="modal-title">注册新账号</DialogTitle>
             <DialogDescription className="modal-description">
-              创建账号以启用对话持久化、私有知识库与长期记忆。
+              创建账号以保存你的对话历史、个人知识库与偏好记忆。
             </DialogDescription>
           </div>
           <DialogClose className="icon-close-btn" aria-label="关闭注册弹窗" disabled={busy}>

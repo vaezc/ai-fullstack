@@ -14,6 +14,7 @@ import {
   SegmentedControlIndicator,
   SegmentedControlItem,
 } from "@ui-sdk/react/segmented-control";
+import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { TabsList, TabsTab } from "@ui-sdk/react/tabs";
 import { colorScheme } from "@/lib/theme";
 import type {
@@ -32,8 +33,10 @@ type SidebarProps = {
   usageSummary: UsageSummary | null;
   usageLoading: boolean;
   themeValue: string;
+  devMode: boolean;
   health: HealthSnapshot;
   logCount: number;
+  memoryCount: number;
   onCreateConversation: () => void;
   onSelectConversation: (conversationId: string) => void;
   onDeleteConversation: (conversationId: string) => void;
@@ -41,6 +44,7 @@ type SidebarProps = {
   onOpenRegister: () => void;
   onLogout: () => void;
   onRefreshUsage: () => void;
+  onDevModeChange: (enabled: boolean) => void;
   onOpenInspector: () => void;
 };
 
@@ -57,8 +61,10 @@ export function Sidebar({
   usageSummary,
   usageLoading,
   themeValue,
+  devMode,
   health,
   logCount,
+  memoryCount,
   onCreateConversation,
   onSelectConversation,
   onDeleteConversation,
@@ -66,6 +72,7 @@ export function Sidebar({
   onOpenRegister,
   onLogout,
   onRefreshUsage,
+  onDevModeChange,
   onOpenInspector,
 }: SidebarProps) {
   const healthLabel = health.checking
@@ -82,8 +89,8 @@ export function Sidebar({
             A
           </span>
           <div>
-            <strong className="brand-name">ai-fullstack</strong>
-            <span className="brand-sub">AI Workspace</span>
+            <strong className="brand-name">AI Workspace</strong>
+            <span className="brand-sub">知识与对话工作台</span>
           </div>
         </div>
         <Button className="new-chat-btn" onClick={onCreateConversation}>
@@ -97,6 +104,9 @@ export function Sidebar({
         </TabsTab>
         <TabsTab className="nav-tab" value="knowledge">
           知识库
+        </TabsTab>
+        <TabsTab className="nav-tab" value="memory">
+          记忆{memoryCount > 0 ? ` (${memoryCount})` : ""}
         </TabsTab>
       </TabsList>
 
@@ -117,7 +127,11 @@ export function Sidebar({
                     >
                       <span className="conversation-title">{conv.title}</span>
                       <span className="conversation-meta">
-                        {count > 0 ? `${count} 条记录` : conv.model}
+                        {count > 0
+                          ? `${count} 条消息`
+                          : devMode
+                            ? conv.model
+                            : "新对话"}
                       </span>
                     </Button>
                     {currentUser && conv.persisted && (
@@ -159,31 +173,33 @@ export function Sidebar({
               </Button>
             </div>
 
-            <div className="usage-card" aria-label="Token 用量统计">
-              <div className="usage-info">
-                <span className="usage-label">Token 用量</span>
-                <strong>
-                  {usageSummary
-                    ? `${usageSummary.total_tokens} tokens · ${usageSummary.request_count} 次`
-                    : usageLoading
-                      ? "加载中…"
-                      : "0 tokens · 0 次"}
-                </strong>
+            {devMode && (
+              <div className="usage-card" aria-label="Token 用量统计">
+                <div className="usage-info">
+                  <span className="usage-label">Token 用量</span>
+                  <strong>
+                    {usageSummary
+                      ? `${usageSummary.total_tokens} tokens · ${usageSummary.request_count} 次`
+                      : usageLoading
+                        ? "加载中…"
+                        : "0 tokens · 0 次"}
+                  </strong>
+                </div>
+                <Button
+                  className="ghost-sm-btn"
+                  disabled={usageLoading}
+                  onClick={onRefreshUsage}
+                >
+                  {usageLoading ? "刷新中" : "刷新用量"}
+                </Button>
               </div>
-              <Button
-                className="ghost-sm-btn"
-                disabled={usageLoading}
-                onClick={onRefreshUsage}
-              >
-                {usageLoading ? "刷新中" : "刷新用量"}
-              </Button>
-            </div>
+            )}
           </>
         ) : (
           <div className="account-card is-guest">
             <div className="account-info">
               <strong>未登录访客</strong>
-              <span>登录或创建账号以开启用量统计</span>
+              <span>登录后可保存对话历史与个人知识库</span>
             </div>
             <div className="account-actions">
               <Button className="secondary-sm-btn" onClick={onOpenLogin}>
@@ -221,24 +237,36 @@ export function Sidebar({
           </SegmentedControl>
         </div>
 
-        <div className="status-bar">
-          <span
-            className={`status-indicator ${
-              health.checking
-                ? "is-checking"
-                : health.error
-                  ? "is-bad"
-                  : "is-ok"
-            }`}
+        <label className="dev-mode-row">
+          <span className="dev-mode-label">开发者模式</span>
+          <Switch
+            checked={devMode}
+            onCheckedChange={(checked) => onDevModeChange(checked)}
           >
-            <span className="status-dot" aria-hidden="true" />
-            {healthLabel}
-          </span>
-          <Button className="inspector-trigger-btn" onClick={onOpenInspector}>
-            链路调试
-            {logCount > 0 && <span className="count-pill">{logCount}</span>}
-          </Button>
-        </div>
+            <SwitchThumb className="switch-thumb" />
+          </Switch>
+        </label>
+
+        {devMode && (
+          <div className="status-bar">
+            <span
+              className={`status-indicator ${
+                health.checking
+                  ? "is-checking"
+                  : health.error
+                    ? "is-bad"
+                    : "is-ok"
+              }`}
+            >
+              <span className="status-dot" aria-hidden="true" />
+              {healthLabel}
+            </span>
+            <Button className="inspector-trigger-btn" onClick={onOpenInspector}>
+              链路调试
+              {logCount > 0 && <span className="count-pill">{logCount}</span>}
+            </Button>
+          </div>
+        )}
       </div>
     </aside>
   );

@@ -94,7 +94,7 @@ export function LoginDialog({
         setLastRequestId(result.request_id ?? null);
       }
     } catch {
-      setError("无法连接后端或读取响应，请确认 API 已启动后重试。");
+      setError("无法连接服务器，请稍后重试。");
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -109,7 +109,7 @@ export function LoginDialog({
           <div>
             <DialogTitle className="modal-title">账号登录</DialogTitle>
             <DialogDescription className="modal-description">
-              登录以同步对话历史、私有知识库与用量统计。
+              登录以同步你的对话历史、个人知识库与记忆。
             </DialogDescription>
           </div>
           <DialogClose className="icon-close-btn" aria-label="关闭登录弹窗" disabled={busy}>
