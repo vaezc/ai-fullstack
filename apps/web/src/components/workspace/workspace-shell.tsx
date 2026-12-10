@@ -439,33 +439,48 @@ export function WorkspaceShell() {
         requestSummary: { conversation_id: conversationId },
         result,
       });
-      if (!response.ok) return;
+      if (!response.ok) {
+        appendMessages(conversationId, [
+          {
+            id: createId("msg"),
+            role: "system",
+            content: formatApiError(
+              result,
+              `删除会话失败（HTTP ${response.status}）`,
+              response.headers.get("Retry-After")
+            ),
+            createdAt: new Date().toISOString(),
+          },
+        ]);
+        return;
+      }
     } catch {
+      appendMessages(conversationId, [
+        {
+          id: createId("msg"),
+          role: "system",
+          content: "无法连接后端删除会话，请确认服务已启动后重试。",
+          createdAt: new Date().toISOString(),
+        },
+      ]);
       return;
     }
 
-    let nextActiveId: string | null = null;
-    let shouldLoadNext = false;
-    setConversations((prev) => {
-      const remaining = prev.filter((item) => item.id !== conversationId);
-      if (remaining.length === 0) {
-        const fresh = createInitialConversation();
-        nextActiveId = fresh.id;
-        return [fresh];
-      }
-      if (conversationId === activeConversationId) {
-        nextActiveId = remaining[0].id;
-        shouldLoadNext = Boolean(
-          remaining[0].persisted && !remaining[0].messagesLoaded
-        );
-      }
-      return remaining;
-    });
+    const remaining = conversations.filter((item) => item.id !== conversationId);
+    if (remaining.length === 0) {
+      const fresh = createInitialConversation();
+      setConversations([fresh]);
+      setActiveConversationId(fresh.id);
+      setActiveView("chat");
+      return;
+    }
 
-    if (nextActiveId) {
-      setActiveConversationId(nextActiveId);
-      if (shouldLoadNext) {
-        void loadConversationMessages(nextActiveId);
+    setConversations(remaining);
+    if (conversationId === activeConversationId) {
+      const next = remaining[0];
+      setActiveConversationId(next.id);
+      if (next.persisted && !next.messagesLoaded) {
+        void loadConversationMessages(next.id);
       }
     }
   }
@@ -844,7 +859,7 @@ export function WorkspaceShell() {
     }
   }
 
-  async function handleDeleteMemory(memoryId: string): Promise<void> {
+  async function handleDeleteMemory(memoryId: string): Promise<string | null> {
     const started = performance.now();
     try {
       const response = await fetch(`${API_BASE}/memories/${memoryId}`, {
@@ -864,9 +879,15 @@ export function WorkspaceShell() {
       });
       if (response.ok) {
         setMemories((prev) => prev.filter((item) => item.id !== memoryId));
+        return null;
       }
+      return formatApiError(
+        result,
+        `删除记忆失败（HTTP ${response.status}）`,
+        response.headers.get("Retry-After")
+      );
     } catch {
-      // Ignore network errors.
+      return "无法连接后端删除记忆，请稍后重试。";
     }
   }
 
@@ -895,7 +916,28 @@ export function WorkspaceShell() {
         requestSummary: { run_id: runId, decision },
         result,
       });
-      if (!response.ok || !result.run) return;
+      if (!response.ok || !result.run) {
+        const detail = formatApiError(
+          result,
+          `审批失败（HTTP ${response.status}）`,
+          response.headers.get("Retry-After")
+        );
+        const targetConv = conversations.find((conv) =>
+          conv.messages.some((m) => m.interrupt?.run_id === runId)
+        );
+        const targetId = targetConv?.id ?? activeConversation?.id;
+        if (targetId) {
+          appendMessages(targetId, [
+            {
+              id: createId("msg"),
+              role: "system",
+              content: detail,
+              createdAt: new Date().toISOString(),
+            },
+          ]);
+        }
+        return;
+      }
 
       const updatedStatus = result.run.status;
       setConversations((prev) =>
@@ -936,6 +978,21 @@ export function WorkspaceShell() {
       }
       if (result.created_document) {
         setDocuments((prev) => [result.created_document!, ...prev]);
+      }
+    } catch {
+      const targetConv = conversations.find((conv) =>
+        conv.messages.some((m) => m.interrupt?.run_id === runId)
+      );
+      const targetId = targetConv?.id ?? activeConversation?.id;
+      if (targetId) {
+        appendMessages(targetId, [
+          {
+            id: createId("msg"),
+            role: "system",
+            content: "无法连接后端提交审批，请确认服务已启动后重试。",
+            createdAt: new Date().toISOString(),
+          },
+        ]);
       }
     } finally {
       setResumingRunId(null);
@@ -987,7 +1044,7 @@ export function WorkspaceShell() {
     }
   }
 
-  async function handleDeleteDocument(documentId: string): Promise<void> {
+  async function handleDeleteDocument(documentId: string): Promise<string | null> {
     const started = performance.now();
     try {
       const response = await fetch(`${API_BASE}/documents/${documentId}`, {
@@ -1007,9 +1064,15 @@ export function WorkspaceShell() {
       });
       if (response.ok) {
         setDocuments((prev) => prev.filter((item) => item.id !== documentId));
+        return null;
       }
+      return formatApiError(
+        result,
+        `删除文档失败（HTTP ${response.status}）`,
+        response.headers.get("Retry-After")
+      );
     } catch {
-      // Keep list unchanged on network error.
+      return "无法连接后端删除文档，请稍后重试。";
     }
   }
 
@@ -1180,6 +1243,7 @@ export function WorkspaceShell() {
             />
 
             <KnowledgePanel
+              key={currentUser?.id ?? "guest"}
               currentUser={currentUser}
               documents={documents}
               memories={memories}

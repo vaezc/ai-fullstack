@@ -318,6 +318,24 @@ async def resume_agent_run(
         .values(updated_at=datetime.now(timezone.utc))
     )
 
+    # Reconcile the originating interrupt message with the terminal run state so that
+    # reloading history no longer re-renders a "waiting_approval" card after a decision.
+    interrupt_messages = (
+        await session.execute(
+            select(Message).where(
+                Message.conversation_id == run.conversation_id,
+                Message.metadata_json["interrupt"]["run_id"].astext == str(run.id),
+            )
+        )
+    ).scalars().all()
+    for interrupt_message in interrupt_messages:
+        metadata = dict(interrupt_message.metadata_json or {})
+        interrupt_meta = dict(metadata.get("interrupt") or {})
+        interrupt_meta["status"] = run.status
+        interrupt_meta["decision"] = payload.decision
+        metadata["interrupt"] = interrupt_meta
+        interrupt_message.metadata_json = metadata
+
     try:
         await session.commit()
         await session.refresh(run)

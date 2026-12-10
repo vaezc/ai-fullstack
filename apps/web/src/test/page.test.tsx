@@ -737,3 +737,136 @@ test("handles HITL interrupt in chat, approves resume, and syncs cross-thread me
   await person.click(screen.getByRole("tab", { name: "知识库" }));
   expect(await screen.findByText("优先用 TypeScript 示例")).toBeTruthy();
 });
+
+test("deleting the active conversation loads and shows the remaining conversation history", async () => {
+  const convA = {
+    id: "conv-A",
+    title: "会话甲",
+    model: "gpt-4o-mini",
+    created_at: "2026-12-09T03:00:00Z",
+    updated_at: "2026-12-09T03:00:00Z",
+    message_count: 1,
+  };
+  const convB = {
+    id: "conv-B",
+    title: "会话乙",
+    model: "gpt-4o-mini",
+    created_at: "2026-12-09T03:00:00Z",
+    updated_at: "2026-12-09T03:00:00Z",
+    message_count: 1,
+  };
+  const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+
+  const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    const target = String(url);
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (target.endsWith("/auth/me")) {
+      return json({ user: mockUser, request_id: "me-200" });
+    }
+    if (target.endsWith("/usage/summary")) {
+      return json(emptyUsage);
+    }
+    if (target.endsWith("/conversations") && method === "GET") {
+      return json({ conversations: [convA, convB], request_id: "convs" });
+    }
+    if (target.endsWith("/conversations/conv-A/messages") && method === "GET") {
+      return json({
+        conversation: convA,
+        messages: [
+          { id: "m-A", role: "assistant", content: "甲会话的历史回复", created_at: "2026-12-09T03:00:01Z" },
+        ],
+        request_id: "msgs-A",
+      });
+    }
+    if (target.endsWith("/conversations/conv-B/messages") && method === "GET") {
+      return json({
+        conversation: convB,
+        messages: [
+          { id: "m-B", role: "assistant", content: "乙会话的历史回复", created_at: "2026-12-09T03:00:02Z" },
+        ],
+        request_id: "msgs-B",
+      });
+    }
+    if (target.endsWith("/conversations/conv-A") && method === "DELETE") {
+      return json({ ok: true, conversation_id: "conv-A", request_id: "del-A" });
+    }
+    if (target.endsWith("/documents")) {
+      return json({ documents: [], request_id: "docs" });
+    }
+    if (target.endsWith("/memories")) {
+      return json({ memories: [], request_id: "mems" });
+    }
+    return json({ status: "ok", checks: { postgres: "ok", redis: "ok" } });
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  const person = userEvent.setup();
+  render(<HomePage />);
+
+  expect(await screen.findByText("甲会话的历史回复")).toBeTruthy();
+
+  await person.click(screen.getByRole("button", { name: "删除会话 会话甲" }));
+
+  expect(await screen.findByText("乙会话的历史回复")).toBeTruthy();
+  expect(screen.queryByText("你好，今天想处理什么？")).toBeNull();
+  expect(
+    fetcher.mock.calls.some(
+      ([url, init]) =>
+        String(url).endsWith("/conversations/conv-B/messages") &&
+        (init?.method ?? "GET").toUpperCase() === "GET"
+    )
+  ).toBe(true);
+});
+
+test("switching accounts clears the previous user's knowledge draft", async () => {
+  const userB = {
+    id: "user-b-id",
+    email: "b@example.com",
+    display_name: "乙用户",
+    is_active: true,
+    created_at: "2026-12-09T03:00:00Z",
+  };
+  setupFetch(201, success, {
+    me: { status: 200, body: { user: mockUser, request_id: "me-A" } },
+    login: {
+      status: 200,
+      body: {
+        user: userB,
+        access_token: "token-for-b",
+        token_type: "bearer",
+        expires_in: 3600,
+        request_id: "login-B",
+      },
+    },
+  });
+  const person = userEvent.setup();
+  render(<HomePage />);
+
+  expect((await screen.findAllByText("学习者")).length).toBeGreaterThan(0);
+
+  await person.click(screen.getByRole("tab", { name: "知识库" }));
+  const draftA = await screen.findByLabelText("文档正文");
+  await person.type(draftA, "A_PRIVATE_DRAFT");
+  expect((screen.getByLabelText("文档正文") as HTMLTextAreaElement).value).toBe(
+    "A_PRIVATE_DRAFT"
+  );
+
+  await person.click(screen.getByRole("button", { name: "退出" }));
+  await screen.findByText("未登录访客");
+
+  await person.click(screen.getAllByRole("button", { name: "登录" })[0]);
+  const dialog = await screen.findByRole("dialog", { name: "账号登录" });
+  await person.type(within(dialog).getByLabelText("邮箱"), "b@example.com");
+  await person.type(
+    within(dialog).getByLabelText("密码", { exact: true }),
+    password
+  );
+  await person.click(within(dialog).getByRole("button", { name: "登录" }));
+
+  expect(await screen.findByText(/已登录「乙用户」/)).toBeTruthy();
+
+  await person.click(screen.getByRole("tab", { name: "知识库" }));
+  const draftB = await screen.findByLabelText("文档正文");
+  expect((draftB as HTMLTextAreaElement).value).toBe("");
+  expect(screen.queryByDisplayValue("A_PRIVATE_DRAFT")).toBeNull();
+});

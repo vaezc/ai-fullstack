@@ -109,7 +109,7 @@ export function LoginDialog({
           <div>
             <DialogTitle className="modal-title">账号登录</DialogTitle>
             <DialogDescription className="modal-description">
-              服务端验证 Argon2 密码后签发 HttpOnly JWT Cookie。
+              登录以同步对话历史、私有知识库与用量统计。
             </DialogDescription>
           </div>
           <DialogClose className="icon-close-btn" aria-label="关闭登录弹窗" disabled={busy}>
@@ -148,9 +148,7 @@ export function LoginDialog({
                 maxLength={128}
                 placeholder="输入账号密码"
               />
-              <PasswordInputToggle aria-label="显示或隐藏登录密码">
-                {(state: { visible: boolean }) => (state.visible ? "隐藏" : "显示")}
-              </PasswordInputToggle>
+              <PasswordInputToggle aria-label="显示或隐藏登录密码" />
             </PasswordInput>
             <FieldError match="valueMissing">请填写密码。</FieldError>
           </Field>

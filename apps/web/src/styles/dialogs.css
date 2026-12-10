@@ -1,6 +1,7 @@
 .register-modal {
   width: min(440px, calc(100vw - 2rem));
-  border-radius: 14px;
+  padding: 24px;
+  border-radius: 16px;
   background: var(--surface-elevated);
 }
 
@@ -13,13 +14,15 @@
 
 .modal-title {
   margin: 0;
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 .modal-description {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: 13px;
+  line-height: 1.45;
   color: var(--ui-muted-foreground);
 }
 
@@ -27,16 +30,78 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
-  margin-top: 8px;
+  margin-top: 16px;
+}
+
+.register-form [data-slot="input"],
+.register-form [data-slot="password-input"] {
+  height: 38px;
+  min-height: 38px;
+  border-radius: 9px;
+  font-size: 13.5px;
+  background: var(--surface-inset);
+  border-color: var(--ui-border);
+}
+
+.register-form [data-slot="input"] {
+  padding-inline: 12px;
+}
+
+.register-form [data-slot="password-input"] {
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  padding: 0 4px 0 0;
+}
+
+.register-form [data-slot="password-input-control"] {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  padding: 0 8px 0 12px;
+  background: transparent;
+  font-size: 13.5px;
+  color: var(--ui-foreground);
+  box-shadow: none;
+}
+
+.register-form [data-slot="password-input-toggle"] {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ui-muted-foreground);
+}
+
+.register-form [data-slot="password-input-toggle"]:hover {
+  color: var(--ui-foreground);
+  background: var(--surface-hover);
+}
+
+.register-form input:-webkit-autofill,
+.register-form input:-webkit-autofill:hover,
+.register-form input:-webkit-autofill:focus,
+.register-form input:-webkit-autofill:active {
+  -webkit-box-shadow: 0 0 0 1000px var(--surface-inset) inset !important;
+  box-shadow: 0 0 0 1000px var(--surface-inset) inset !important;
+  -webkit-text-fill-color: var(--ui-foreground) !important;
+  caret-color: var(--ui-foreground);
+  transition: background-color 9999s ease-out 0s;
 }
 
 .dialog-alert {
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: 9px;
   background: var(--alert-bg);
   border: 1px solid var(--alert-border);
   color: var(--alert-fg);
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .dialog-alert p {
@@ -52,5 +117,15 @@
   display: flex;
   justify-content: flex-end;
   gap: 10px;
-  margin-top: 4px;
+  margin-top: 6px;
+}
+
+.modal-actions .primary-btn,
+.modal-actions .secondary-btn {
+  height: 36px;
+  min-width: 84px;
+  padding: 0 16px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
 }

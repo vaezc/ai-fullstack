@@ -32,12 +32,12 @@ type KnowledgePanelProps = {
     content: string;
     contentType: string;
   }) => Promise<string | null>;
-  onDeleteDocument: (documentId: string) => Promise<void>;
+  onDeleteDocument: (documentId: string) => Promise<string | null>;
   onSearchDocuments: (
     query: string
   ) => Promise<{ results: RetrievedChunk[]; provider: string; error?: string }>;
   onCreateMemory: (content: string) => Promise<string | null>;
-  onDeleteMemory: (memoryId: string) => Promise<void>;
+  onDeleteMemory: (memoryId: string) => Promise<string | null>;
 };
 
 function formatFileSize(bytes: number): string {
@@ -77,6 +77,7 @@ export function KnowledgePanel({
     null
   );
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -175,6 +176,18 @@ export function KnowledgePanel({
     }
   }
 
+  async function handleDeleteDocumentClick(documentId: string) {
+    setActionError(null);
+    const error = await onDeleteDocument(documentId);
+    if (error) setActionError(error);
+  }
+
+  async function handleDeleteMemoryClick(memoryId: string) {
+    setActionError(null);
+    const error = await onDeleteMemory(memoryId);
+    if (error) setActionError(error);
+  }
+
   return (
     <TabsPanel className="stage-panel" value="knowledge">
       <header className="stage-header">
@@ -230,6 +243,12 @@ export function KnowledgePanel({
                 </div>
               </div>
             ) : (
+              <>
+                {actionError && (
+                  <div className="knowledge-alert" role="alert">
+                    {actionError}
+                  </div>
+                )}
               <div className="knowledge-grid">
                 <section className="knowledge-card" aria-label="上传与入库文档">
                   <div className="knowledge-card-head">
@@ -342,7 +361,7 @@ export function KnowledgePanel({
                           <Button
                             className="ghost-sm-btn"
                             aria-label={`删除文档 ${doc.filename}`}
-                            onClick={() => void onDeleteDocument(doc.id)}
+                            onClick={() => void handleDeleteDocumentClick(doc.id)}
                           >
                             删除
                           </Button>
@@ -474,7 +493,7 @@ export function KnowledgePanel({
                           <Button
                             className="ghost-sm-btn"
                             aria-label={`删除记忆 ${mem.content.slice(0, 12)}`}
-                            onClick={() => void onDeleteMemory(mem.id)}
+                            onClick={() => void handleDeleteMemoryClick(mem.id)}
                           >
                             删除
                           </Button>
@@ -484,6 +503,7 @@ export function KnowledgePanel({
                   )}
                 </section>
               </div>
+              </>
             )}
           </ScrollAreaContent>
         </ScrollAreaViewport>

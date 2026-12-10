@@ -1,8 +1,15 @@
 "use client";
 
-import type { ChangeEvent, FormEvent, KeyboardEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  type ChangeEvent,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 import { Button } from "@ui-sdk/react/button";
 import {
+  createScrollAreaController,
   ScrollArea,
   ScrollAreaContent,
   ScrollAreaScrollbar,
@@ -53,6 +60,13 @@ export function ChatPanel({
   onOpenRegister,
   onOpenInspectorForLog,
 }: ChatPanelProps) {
+  const chatScrollController = useMemo(() => createScrollAreaController(), []);
+
+  // Switching conversations (or loading history) should land at the newest message.
+  useEffect(() => {
+    chatScrollController.scrollToEnd({ behavior: "instant" });
+  }, [conversation?.id, chatScrollController]);
+
   function handleComposerSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (isStreaming) return;
@@ -100,7 +114,7 @@ export function ChatPanel({
               <Button className="secondary-sm-btn" onClick={onOpenLogin}>
                 登录
               </Button>
-              <Button className="secondary-sm-btn" onClick={onOpenRegister}>
+              <Button className="primary-sm-btn" onClick={onOpenRegister}>
                 注册账号
               </Button>
             </>
@@ -108,7 +122,11 @@ export function ChatPanel({
         </div>
       </header>
 
-      <ScrollArea className="chat-scroll">
+      <ScrollArea
+        className="chat-scroll"
+        stickToEnd
+        controller={chatScrollController}
+      >
         <ScrollAreaViewport className="chat-viewport">
           <ScrollAreaContent className="chat-content">
             {!conversation || conversation.messages.length === 0 ? (

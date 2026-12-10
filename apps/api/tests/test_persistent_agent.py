@@ -189,6 +189,21 @@ async def test_hitl_interrupt_approve_cross_thread_memory_and_reject_flow(
             assert rejected.json()["run"]["status"] == "rejected"
             assert rejected.json().get("created_document") is None
 
+            # The originating interrupt message must reflect the terminal state on reload,
+            # instead of reverting to "waiting_approval" and offering buttons again.
+            msgs_after_reject = await client.get(
+                f"/conversations/{conv2_id}/messages", headers=headers_a
+            )
+            interrupt_msgs = [
+                m
+                for m in msgs_after_reject.json()["messages"]
+                if (m.get("metadata_json") or {}).get("interrupt", {}).get("run_id")
+                == note_run_id
+            ]
+            assert interrupt_msgs, "interrupt message not found in history"
+            assert interrupt_msgs[0]["metadata_json"]["interrupt"]["status"] == "rejected"
+            assert interrupt_msgs[0]["metadata_json"]["interrupt"]["decision"] == "rejected"
+
             docs = await client.get("/documents", headers=headers_a)
             assert docs.json()["documents"] == []
 

@@ -86,23 +86,29 @@
   grid-template-columns: 1fr 1fr;
   gap: 4px;
   padding: 3px;
+  border: 0;
   border-radius: 8px;
   background: var(--surface-nav-track);
 }
 
 .nav-tab {
+  height: auto;
   border: 0;
+  border-bottom: 0;
   border-radius: 6px;
   padding: 6px 10px;
   background: transparent;
   color: var(--ui-muted-foreground);
   font-size: 13px;
   font-weight: 500;
+  justify-content: center;
   text-align: center;
   cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
 }
 
-.nav-tab[data-selected] {
+.nav-tab[data-selected],
+.nav-tab[aria-selected="true"] {
   background: var(--surface-elevated);
   color: var(--ui-foreground);
   box-shadow: var(--nav-active-shadow);
@@ -145,16 +151,21 @@
 .conversation-item {
   flex: 1;
   min-width: 0;
+  height: auto;
+  min-height: 48px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  justify-content: center;
+  gap: 3px;
   padding: 8px 10px;
   border: 0;
   border-radius: 8px;
   background: transparent;
   text-align: left;
+  white-space: normal;
   color: var(--ui-foreground);
+  transition: background 0.15s ease;
 }
 
 .conversation-delete-btn {
@@ -216,6 +227,34 @@
   border-radius: 10px;
   background: var(--surface-elevated);
   border: 1px solid var(--ui-border);
+}
+
+.account-card.is-guest {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 12px;
+}
+
+.account-card.is-guest .account-info {
+  gap: 2px;
+}
+
+.account-card.is-guest .account-info span {
+  white-space: normal;
+  line-height: 1.4;
+}
+
+.account-card.is-guest .account-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  width: 100%;
+}
+
+.account-card.is-guest .account-actions button {
+  width: 100%;
+  justify-content: center;
 }
 
 .user-avatar {
@@ -529,28 +568,57 @@
 .prompt-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  align-items: stretch;
+  gap: 12px;
   width: 100%;
+  max-width: 740px;
 }
 
 .prompt-card {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
-  padding: 12px 14px;
-  border-radius: 10px;
+  gap: 10px;
+  width: 100%;
+  height: auto;
+  min-height: 82px;
+  padding: 14px 16px;
+  border-radius: 12px;
   border: 1px solid var(--ui-border);
   background: var(--surface-elevated);
   color: var(--ui-foreground);
   font-size: 13px;
+  font-weight: 400;
   text-align: left;
-  line-height: 1.45;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease,
+    transform 0.15s ease;
+}
+
+.prompt-card > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.prompt-card > span:last-child {
+  flex-shrink: 0;
+  color: var(--ui-muted-foreground);
+  transition: transform 0.15s ease, color 0.15s ease;
 }
 
 .prompt-card:hover {
   border-color: var(--border-hover);
   background: var(--surface-hover);
+  transform: translateY(-1px);
+}
+
+.prompt-card:hover > span:last-child {
+  color: var(--ui-foreground);
+  transform: translate(1px, -1px);
 }
 
 .message-list {
@@ -746,11 +814,13 @@
 }
 
 .inline-link-btn {
+  height: auto;
+  line-height: 1.4;
   border: 1px solid var(--system-btn-border);
   background: var(--system-btn-bg);
   color: var(--badge-ok-fg);
   border-radius: 999px;
-  padding: 2px 10px;
+  padding: 3px 10px;
   font-size: 12px;
   font-weight: 500;
 }
@@ -776,6 +846,11 @@
   border-radius: 14px;
   background: var(--surface-elevated);
   box-shadow: var(--shadow-composer);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.composer-form:focus-within {
+  border-color: var(--border-hover);
 }
 
 .composer-input {
@@ -806,22 +881,28 @@
 }
 
 .send-btn {
-  padding: 6px 14px;
-  border: 0;
+  height: 32px;
+  padding: 0 16px;
+  border: 1px solid transparent;
   border-radius: 8px;
   background: var(--ui-primary);
   color: var(--ui-primary-foreground);
   font-size: 13px;
   font-weight: 500;
+  transition: background 0.15s ease, color 0.15s ease, opacity 0.15s ease;
 }
 
 .send-btn:disabled {
-  opacity: 0.4;
+  opacity: 1;
+  background: var(--surface-subtle);
+  color: var(--ui-muted-foreground);
+  border-color: var(--border-subtle);
   cursor: not-allowed;
 }
 
 .stop-btn {
-  padding: 6px 14px;
+  height: 32px;
+  padding: 0 14px;
   border: 1px solid var(--accent-red);
   border-radius: 8px;
   background: transparent;
@@ -1030,10 +1111,18 @@
 .knowledge-empty-card {
   max-width: 560px;
   width: 100%;
+  margin: 48px auto 0;
   padding: 28px;
   border: 1px solid var(--ui-border);
   border-radius: 14px;
   background: var(--surface-knowledge);
+}
+
+.knowledge-empty-card .primary-sm-btn,
+.knowledge-empty-card .secondary-sm-btn {
+  height: 36px;
+  padding: 0 18px;
+  font-size: 13px;
 }
 
 .knowledge-badge {
@@ -1093,9 +1182,14 @@
     border-bottom: 1px solid var(--ui-border);
   }
 
-  .conversation-scroll,
   .sidebar-section-label {
-    display: none;
+    display: block;
+  }
+
+  .conversation-scroll {
+    flex: none;
+    height: 30vh;
+    min-height: 96px;
   }
 
   .prompt-grid,
