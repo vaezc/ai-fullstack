@@ -2,6 +2,7 @@ import asyncio
 import json
 import time
 import uuid
+from collections.abc import AsyncIterator
 from datetime import datetime, timezone
 from typing import Annotated, Any
 
@@ -11,7 +12,7 @@ from sqlalchemy import desc, func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.deps import require_authenticated_user
 from app.core.observability import current_trace, record_step, trace_payload
 from app.db.session import async_session_factory, get_db
@@ -27,6 +28,7 @@ from app.schemas.chat import (
     MessageRead,
 )
 from app.services.agent import (
+    ToolProposal,
     build_memory_context,
     detect_hitl_tool_proposal,
     search_user_memories,
@@ -44,10 +46,19 @@ from app.services.rag import RAGError, build_rag_context, search_user_chunks
 router = APIRouter(prefix="/conversations", tags=["chat"])
 
 DEFAULT_CONVERSATION_TITLES = {"新对话", "New Conversation"}
+SSE_HEADERS = {
+    "Cache-Control": "no-cache, no-transform",
+    "Connection": "keep-alive",
+    "X-Accel-Buffering": "no",
+}
 
 
 def _format_sse(event_name: str, data: dict[str, Any]) -> str:
     return f"event: {event_name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def _sse_response(stream: AsyncIterator[str]) -> StreamingResponse:
+    return StreamingResponse(stream, media_type="text/event-stream", headers=SSE_HEADERS)
 
 
 def _derive_title(content: str) -> str:
@@ -55,6 +66,29 @@ def _derive_title(content: str) -> str:
     if len(single_line) <= 24:
         return single_line
     return f"{single_line[:24]}…"
+
+
+async def _get_owned_conversation(
+    session: AsyncSession,
+    conversation_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> Conversation:
+    """Fetch a conversation strictly scoped to user_id, raising 404 if absent or not owned."""
+    stmt = select(Conversation).where(
+        Conversation.id == conversation_id,
+        Conversation.user_id == user_id,
+    )
+    conversation = (await session.execute(stmt)).scalar_one_or_none()
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="会话不存在或无权访问。")
+    return conversation
+
+
+async def _safe_rollback(session: AsyncSession) -> None:
+    try:
+        await session.rollback()
+    except (SQLAlchemyError, OSError):
+        pass
 
 
 async def _persist_assistant_result(
@@ -69,7 +103,7 @@ async def _persist_assistant_result(
     usage: LLMUsage,
     citations: list[dict[str, Any]],
 ) -> uuid.UUID:
-    """Persist assistant reply and token usage in a fresh short-lived DB transaction."""
+    """Phase-2 short DB transaction: persist assistant reply and token usage after SSE finishes."""
     async with async_session_factory() as persist_session:
         assistant_message = Message(
             conversation_id=conversation_id,
@@ -108,6 +142,315 @@ async def _persist_assistant_result(
         )
         await persist_session.commit()
         return assistant_message.id
+
+
+async def _handle_hitl_interrupt(
+    *,
+    session: AsyncSession,
+    tool_proposal: ToolProposal,
+    user_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    conversation_title: str,
+    user_message_id: uuid.UUID,
+    user_prompt: str,
+    effective_model: str,
+    provider: str,
+    rag_enabled: bool,
+    request_id: str,
+) -> StreamingResponse:
+    """Checkpoint a sensitive tool proposal to agent_runs, release DB, and emit an interrupt SSE."""
+    agent_run = AgentRun(
+        user_id=user_id,
+        conversation_id=conversation_id,
+        status="waiting_approval",
+        pending_tool_name=tool_proposal.tool_name,
+        pending_tool_args=tool_proposal.tool_args,
+        checkpoint_json={
+            "user_message_id": str(user_message_id),
+            "user_prompt": user_prompt,
+            "model": effective_model,
+            "rag_enabled": rag_enabled,
+        },
+    )
+    session.add(agent_run)
+    await session.flush()
+
+    interrupt_payload = {
+        "run_id": str(agent_run.id),
+        "status": "waiting_approval",
+        "tool_name": tool_proposal.tool_name,
+        "tool_args": tool_proposal.tool_args,
+        "reason": tool_proposal.reason,
+    }
+    interrupt_msg = Message(
+        conversation_id=conversation_id,
+        role="assistant",
+        content=tool_proposal.summary_text,
+        metadata_json={
+            "model": effective_model,
+            "provider": provider,
+            "interrupt": interrupt_payload,
+        },
+    )
+    session.add(interrupt_msg)
+    await session.flush()
+    await session.commit()
+    interrupt_msg_id = str(interrupt_msg.id)
+    await session.close()
+
+    async def interrupt_stream() -> AsyncIterator[str]:
+        yield _format_sse(
+            "meta",
+            {
+                "request_id": request_id,
+                "conversation_id": str(conversation_id),
+                "conversation_title": conversation_title,
+                "user_message_id": str(user_message_id),
+                "model": effective_model,
+                "provider": provider,
+                "rag_enabled": rag_enabled,
+                "citations": [],
+                "memories": [],
+            },
+        )
+        yield _format_sse(
+            "interrupt",
+            {
+                **interrupt_payload,
+                "message_id": interrupt_msg_id,
+                "summary": tool_proposal.summary_text,
+                "request_id": request_id,
+            },
+        )
+        yield _format_sse(
+            "done",
+            {
+                "message_id": interrupt_msg_id,
+                "conversation_id": str(conversation_id),
+                "conversation_title": conversation_title,
+                "model": effective_model,
+                "provider": provider,
+                "interrupted": True,
+                "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+                "chunk_count": 0,
+                "duration_ms": 1.0,
+                "request_id": request_id,
+            },
+        )
+
+    return _sse_response(interrupt_stream())
+
+
+async def _assemble_prompt_context(
+    *,
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    query: str,
+    rag_enabled: bool,
+    settings: Settings,
+) -> tuple[list[dict[str, str]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Load recent history, cross-thread memories, and optional RAG chunks for the LLM prompt."""
+    history_stmt = (
+        select(Message)
+        .where(Message.conversation_id == conversation_id)
+        .order_by(desc(Message.created_at), desc(Message.id))
+        .limit(settings.llm_context_messages)
+    )
+    recent_messages = list(reversed((await session.execute(history_stmt)).scalars().all()))
+
+    prompt_messages: list[dict[str, str]] = [
+        {"role": "system", "content": settings.llm_system_prompt}
+    ]
+
+    recalled_memories = await search_user_memories(
+        session=session,
+        user_id=user_id,
+        query=query,
+        settings=settings,
+        top_k=3,
+    )
+    memories_payload = [
+        {
+            "id": str(item.id),
+            "category": item.category,
+            "content": item.content,
+            "score": item.score,
+        }
+        for item in recalled_memories
+    ]
+    if recalled_memories:
+        prompt_messages.append(
+            {
+                "role": "system",
+                "content": (
+                    "以下是该用户的跨会话长期记忆（偏好/背景），请在回答时自然遵循：\n"
+                    + build_memory_context(recalled_memories)
+                ),
+            }
+        )
+
+    citations: list[dict[str, Any]] = []
+    if rag_enabled:
+        try:
+            retrieved_chunks, _embedding_provider = await search_user_chunks(
+                session=session,
+                user_id=user_id,
+                query=query,
+                settings=settings,
+            )
+            matched_chunks = [chunk for chunk in retrieved_chunks if chunk.score > 0.0]
+            if matched_chunks:
+                citations = [
+                    {
+                        "chunk_id": str(chunk.chunk_id),
+                        "document_id": str(chunk.document_id),
+                        "filename": chunk.filename,
+                        "chunk_index": chunk.chunk_index,
+                        "score": chunk.score,
+                        "preview": chunk.content[:140],
+                    }
+                    for chunk in matched_chunks
+                ]
+                prompt_messages.append(
+                    {
+                        "role": "system",
+                        "content": (
+                            "请优先基于以下知识库检索片段回答用户问题，并在回答中标注引用编号（如 [1]）：\n\n"
+                            + build_rag_context(matched_chunks)
+                        ),
+                    }
+                )
+        except RAGError:
+            citations = []
+
+    for item in recent_messages:
+        if item.role in {"user", "assistant"}:
+            prompt_messages.append({"role": item.role, "content": item.content})
+
+    return prompt_messages, citations, memories_payload
+
+
+async def _stream_and_persist_reply(
+    *,
+    request: Request,
+    request_id: str,
+    user_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    conversation_title: str,
+    user_message_id: uuid.UUID,
+    effective_model: str,
+    provider: str,
+    rag_enabled: bool,
+    prompt_messages: list[dict[str, str]],
+    citations: list[dict[str, Any]],
+    memories_payload: list[dict[str, Any]],
+    settings: Settings,
+) -> AsyncIterator[str]:
+    """Stream LLM tokens over SSE with no open DB connection, then persist reply & usage."""
+    started = time.perf_counter()
+    parts: list[str] = []
+    chunk_count = 0
+    final_model = effective_model
+    final_usage: LLMUsage | None = None
+    was_aborted = False
+    stream_error: str | None = None
+
+    yield _format_sse(
+        "meta",
+        {
+            "request_id": request_id,
+            "conversation_id": str(conversation_id),
+            "conversation_title": conversation_title,
+            "user_message_id": str(user_message_id),
+            "model": effective_model,
+            "provider": provider,
+            "rag_enabled": rag_enabled,
+            "citations": citations,
+            "memories": memories_payload,
+        },
+    )
+
+    try:
+        async for chunk in stream_chat_completion(
+            messages=prompt_messages,
+            model=effective_model,
+            settings=settings,
+            rag_enabled=rag_enabled,
+            citations=citations,
+        ):
+            if await request.is_disconnected():
+                was_aborted = True
+                break
+
+            if chunk.model:
+                final_model = chunk.model
+            if chunk.delta:
+                parts.append(chunk.delta)
+                chunk_count += 1
+                yield _format_sse("delta", {"content": chunk.delta})
+            if chunk.usage is not None:
+                final_usage = chunk.usage
+    except asyncio.CancelledError:
+        was_aborted = True
+        raise
+    except LLMError as exc:
+        stream_error = str(exc)
+        yield _format_sse("error", {"detail": stream_error, "request_id": request_id})
+    finally:
+        full_content = "".join(parts).strip()
+        assistant_message_id: uuid.UUID | None = None
+        if full_content:
+            if final_usage is None:
+                prompt_tokens = estimate_messages_tokens(prompt_messages)
+                completion_tokens = estimate_tokens(full_content)
+                final_usage = LLMUsage(
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    total_tokens=prompt_tokens + completion_tokens,
+                )
+            try:
+                # Shield persistence from cancellation so aborted partial replies & usage are still saved.
+                assistant_message_id = await asyncio.shield(
+                    _persist_assistant_result(
+                        user_id=user_id,
+                        conversation_id=conversation_id,
+                        content=full_content,
+                        model=final_model,
+                        provider=provider,
+                        rag_enabled=rag_enabled,
+                        aborted=was_aborted,
+                        usage=final_usage,
+                        citations=citations,
+                    )
+                )
+            except Exception:
+                assistant_message_id = None
+
+    if not was_aborted and stream_error is None:
+        usage_payload = (
+            {
+                "prompt_tokens": final_usage.prompt_tokens,
+                "completion_tokens": final_usage.completion_tokens,
+                "total_tokens": final_usage.total_tokens,
+            }
+            if final_usage is not None
+            else {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        )
+        yield _format_sse(
+            "done",
+            {
+                "message_id": str(assistant_message_id) if assistant_message_id else None,
+                "conversation_id": str(conversation_id),
+                "conversation_title": conversation_title,
+                "model": final_model,
+                "provider": provider,
+                "usage": usage_payload,
+                "chunk_count": chunk_count,
+                "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+                "request_id": request_id,
+            },
+        )
 
 
 @router.get("", response_model=ConversationListResponse, response_model_exclude_none=True)
@@ -169,10 +512,7 @@ async def create_conversation(
         await session.commit()
         await session.refresh(conversation)
     except (SQLAlchemyError, OSError):
-        try:
-            await session.rollback()
-        except (SQLAlchemyError, OSError):
-            pass
+        await _safe_rollback(session)
         raise HTTPException(status_code=503, detail="数据库暂时不可用，请稍后重试。") from None
 
     record_step("conversation.created")
@@ -200,22 +540,13 @@ async def delete_conversation(
     session: Annotated[AsyncSession, Depends(get_db)],
 ):
     """Delete a conversation owned by the authenticated user (messages cascade, usage logs preserved)."""
-    stmt = select(Conversation).where(
-        Conversation.id == conversation_id,
-        Conversation.user_id == current_user.id,
-    )
-    conversation = (await session.execute(stmt)).scalar_one_or_none()
-    if conversation is None:
-        raise HTTPException(status_code=404, detail="会话不存在或无权访问。")
+    conversation = await _get_owned_conversation(session, conversation_id, current_user.id)
 
     try:
         await session.delete(conversation)
         await session.commit()
     except (SQLAlchemyError, OSError):
-        try:
-            await session.rollback()
-        except (SQLAlchemyError, OSError):
-            pass
+        await _safe_rollback(session)
         raise HTTPException(status_code=503, detail="数据库暂时不可用，请稍后重试。") from None
 
     record_step("conversation.deleted")
@@ -233,13 +564,7 @@ async def list_messages(
     session: Annotated[AsyncSession, Depends(get_db)],
 ):
     """Return ordered messages for a conversation owned by the authenticated user."""
-    conv_stmt = select(Conversation).where(
-        Conversation.id == conversation_id,
-        Conversation.user_id == current_user.id,
-    )
-    conversation = (await session.execute(conv_stmt)).scalar_one_or_none()
-    if conversation is None:
-        raise HTTPException(status_code=404, detail="会话不存在或无权访问。")
+    conversation = await _get_owned_conversation(session, conversation_id, current_user.id)
 
     msg_stmt = (
         select(Message)
@@ -270,19 +595,12 @@ async def stream_message(
     current_user: Annotated[User, Depends(require_authenticated_user)],
     session: Annotated[AsyncSession, Depends(get_db)],
 ):
-    """Persist user message, stream LLM response via SSE, then persist assistant reply and token usage."""
+    """Phase-1 short DB transaction -> release session -> stream SSE -> Phase-2 persist."""
     trimmed = payload.content.strip()
     if not trimmed:
         raise HTTPException(status_code=422, detail="消息内容不能为空。")
 
-    conv_stmt = select(Conversation).where(
-        Conversation.id == conversation_id,
-        Conversation.user_id == current_user.id,
-    )
-    conversation = (await session.execute(conv_stmt)).scalar_one_or_none()
-    if conversation is None:
-        raise HTTPException(status_code=404, detail="会话不存在或无权访问。")
-
+    conversation = await _get_owned_conversation(session, conversation_id, current_user.id)
     settings = get_settings()
     effective_model = (payload.model or "").strip() or conversation.model or settings.llm_model
     provider = resolve_provider(settings)
@@ -298,313 +616,61 @@ async def stream_message(
         content=trimmed,
         metadata_json={"rag_enabled": payload.rag_enabled},
     )
-
     try:
         session.add(user_message)
         await session.flush()
         await session.commit()
     except (SQLAlchemyError, OSError):
-        try:
-            await session.rollback()
-        except (SQLAlchemyError, OSError):
-            pass
+        await _safe_rollback(session)
         raise HTTPException(status_code=503, detail="数据库暂时不可用，请稍后重试。") from None
 
     trace = current_trace.get()
     request_id = trace.request_id if trace is not None else uuid.uuid4().hex[:12]
     conversation_title = conversation.title
     user_message_id = user_message.id
-    user_id = current_user.id
 
-    # Human-in-the-Loop (HITL) Interrupt: sensitive write tools checkpoint to DB and release compute immediately.
     tool_proposal = detect_hitl_tool_proposal(trimmed)
     if tool_proposal is not None:
-        agent_run = AgentRun(
-            user_id=user_id,
+        return await _handle_hitl_interrupt(
+            session=session,
+            tool_proposal=tool_proposal,
+            user_id=current_user.id,
             conversation_id=conversation.id,
-            status="waiting_approval",
-            pending_tool_name=tool_proposal.tool_name,
-            pending_tool_args=tool_proposal.tool_args,
-            checkpoint_json={
-                "user_message_id": str(user_message_id),
-                "user_prompt": trimmed,
-                "model": effective_model,
-                "rag_enabled": payload.rag_enabled,
-            },
-        )
-        session.add(agent_run)
-        await session.flush()
-
-        interrupt_payload = {
-            "run_id": str(agent_run.id),
-            "status": "waiting_approval",
-            "tool_name": tool_proposal.tool_name,
-            "tool_args": tool_proposal.tool_args,
-            "reason": tool_proposal.reason,
-        }
-        interrupt_msg = Message(
-            conversation_id=conversation.id,
-            role="assistant",
-            content=tool_proposal.summary_text,
-            metadata_json={
-                "model": effective_model,
-                "provider": provider,
-                "interrupt": interrupt_payload,
-            },
-        )
-        session.add(interrupt_msg)
-        await session.flush()
-        await session.commit()
-        interrupt_msg_id = str(interrupt_msg.id)
-        await session.close()
-
-        async def interrupt_stream():
-            yield _format_sse(
-                "meta",
-                {
-                    "request_id": request_id,
-                    "conversation_id": str(conversation_id),
-                    "conversation_title": conversation_title,
-                    "user_message_id": str(user_message_id),
-                    "model": effective_model,
-                    "provider": provider,
-                    "rag_enabled": payload.rag_enabled,
-                    "citations": [],
-                    "memories": [],
-                },
-            )
-            yield _format_sse(
-                "interrupt",
-                {
-                    **interrupt_payload,
-                    "message_id": interrupt_msg_id,
-                    "summary": tool_proposal.summary_text,
-                    "request_id": request_id,
-                },
-            )
-            yield _format_sse(
-                "done",
-                {
-                    "message_id": interrupt_msg_id,
-                    "conversation_id": str(conversation_id),
-                    "conversation_title": conversation_title,
-                    "model": effective_model,
-                    "provider": provider,
-                    "interrupted": True,
-                    "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
-                    "chunk_count": 0,
-                    "duration_ms": 1.0,
-                    "request_id": request_id,
-                },
-            )
-
-        return StreamingResponse(
-            interrupt_stream(),
-            media_type="text/event-stream",
-            headers={
-                "Cache-Control": "no-cache, no-transform",
-                "Connection": "keep-alive",
-                "X-Accel-Buffering": "no",
-            },
+            conversation_title=conversation_title,
+            user_message_id=user_message_id,
+            user_prompt=trimmed,
+            effective_model=effective_model,
+            provider=provider,
+            rag_enabled=payload.rag_enabled,
+            request_id=request_id,
         )
 
-    history_stmt = (
-        select(Message)
-        .where(Message.conversation_id == conversation.id)
-        .order_by(desc(Message.created_at), desc(Message.id))
-        .limit(settings.llm_context_messages)
-    )
-    recent_messages = list(reversed((await session.execute(history_stmt)).scalars().all()))
-
-    prompt_messages: list[dict[str, str]] = [
-        {"role": "system", "content": settings.llm_system_prompt}
-    ]
-
-    # Cross-thread Long-Term Memory Store recall
-    recalled_memories = await search_user_memories(
+    prompt_messages, citations, memories_payload = await _assemble_prompt_context(
         session=session,
         user_id=current_user.id,
+        conversation_id=conversation.id,
         query=trimmed,
+        rag_enabled=payload.rag_enabled,
         settings=settings,
-        top_k=3,
     )
-    memories_payload = [
-        {
-            "id": str(item.id),
-            "category": item.category,
-            "content": item.content,
-            "score": item.score,
-        }
-        for item in recalled_memories
-    ]
-    if recalled_memories:
-        prompt_messages.append(
-            {
-                "role": "system",
-                "content": (
-                    "以下是该用户的跨会话长期记忆（偏好/背景），请在回答时自然遵循：\n"
-                    + build_memory_context(recalled_memories)
-                ),
-            }
-        )
-
-    citations: list[dict[str, Any]] = []
-    if payload.rag_enabled:
-        try:
-            retrieved_chunks, _embedding_provider = await search_user_chunks(
-                session=session,
-                user_id=current_user.id,
-                query=trimmed,
-                settings=settings,
-            )
-            matched_chunks = [chunk for chunk in retrieved_chunks if chunk.score > 0.0]
-            if matched_chunks:
-                citations = [
-                    {
-                        "chunk_id": str(chunk.chunk_id),
-                        "document_id": str(chunk.document_id),
-                        "filename": chunk.filename,
-                        "chunk_index": chunk.chunk_index,
-                        "score": chunk.score,
-                        "preview": chunk.content[:140],
-                    }
-                    for chunk in matched_chunks
-                ]
-                prompt_messages.append(
-                    {
-                        "role": "system",
-                        "content": (
-                            "请优先基于以下知识库检索片段回答用户问题，并在回答中标注引用编号（如 [1]）：\n\n"
-                            + build_rag_context(matched_chunks)
-                        ),
-                    }
-                )
-        except RAGError:
-            citations = []
-
-    for item in recent_messages:
-        if item.role in {"user", "assistant"}:
-            prompt_messages.append({"role": item.role, "content": item.content})
 
     # Release the request-scoped DB session before holding the HTTP stream open.
     await session.close()
 
-    async def event_stream():
-        started = time.perf_counter()
-        parts: list[str] = []
-        chunk_count = 0
-        final_model = effective_model
-        final_usage: LLMUsage | None = None
-        was_aborted = False
-        stream_error: str | None = None
-
-        yield _format_sse(
-            "meta",
-            {
-                "request_id": request_id,
-                "conversation_id": str(conversation_id),
-                "conversation_title": conversation_title,
-                "user_message_id": str(user_message_id),
-                "model": effective_model,
-                "provider": provider,
-                "rag_enabled": payload.rag_enabled,
-                "citations": citations,
-                "memories": memories_payload,
-            },
+    return _sse_response(
+        _stream_and_persist_reply(
+            request=request,
+            request_id=request_id,
+            user_id=current_user.id,
+            conversation_id=conversation_id,
+            conversation_title=conversation_title,
+            user_message_id=user_message_id,
+            effective_model=effective_model,
+            provider=provider,
+            rag_enabled=payload.rag_enabled,
+            prompt_messages=prompt_messages,
+            citations=citations,
+            memories_payload=memories_payload,
+            settings=settings,
         )
-
-        try:
-            async for chunk in stream_chat_completion(
-                messages=prompt_messages,
-                model=effective_model,
-                settings=settings,
-                rag_enabled=payload.rag_enabled,
-                citations=citations,
-            ):
-                if await request.is_disconnected():
-                    was_aborted = True
-                    break
-
-                if chunk.model:
-                    final_model = chunk.model
-                if chunk.delta:
-                    parts.append(chunk.delta)
-                    chunk_count += 1
-                    yield _format_sse("delta", {"content": chunk.delta})
-                if chunk.usage is not None:
-                    final_usage = chunk.usage
-        except asyncio.CancelledError:
-            was_aborted = True
-            raise
-        except LLMError as exc:
-            stream_error = str(exc)
-            yield _format_sse(
-                "error",
-                {
-                    "detail": stream_error,
-                    "request_id": request_id,
-                },
-            )
-        finally:
-            full_content = "".join(parts).strip()
-            assistant_message_id: uuid.UUID | None = None
-            if full_content:
-                if final_usage is None:
-                    prompt_tokens = estimate_messages_tokens(prompt_messages)
-                    completion_tokens = estimate_tokens(full_content)
-                    final_usage = LLMUsage(
-                        prompt_tokens=prompt_tokens,
-                        completion_tokens=completion_tokens,
-                        total_tokens=prompt_tokens + completion_tokens,
-                    )
-                try:
-                    assistant_message_id = await asyncio.shield(
-                        _persist_assistant_result(
-                            user_id=user_id,
-                            conversation_id=conversation_id,
-                            content=full_content,
-                            model=final_model,
-                            provider=provider,
-                            rag_enabled=payload.rag_enabled,
-                            aborted=was_aborted,
-                            usage=final_usage,
-                            citations=citations,
-                        )
-                    )
-                except Exception:
-                    assistant_message_id = None
-
-        if not was_aborted and stream_error is None:
-            usage_payload = (
-                {
-                    "prompt_tokens": final_usage.prompt_tokens,
-                    "completion_tokens": final_usage.completion_tokens,
-                    "total_tokens": final_usage.total_tokens,
-                }
-                if final_usage is not None
-                else {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
-            )
-            yield _format_sse(
-                "done",
-                {
-                    "message_id": str(assistant_message_id) if assistant_message_id else None,
-                    "conversation_id": str(conversation_id),
-                    "conversation_title": conversation_title,
-                    "model": final_model,
-                    "provider": provider,
-                    "usage": usage_payload,
-                    "chunk_count": chunk_count,
-                    "duration_ms": round((time.perf_counter() - started) * 1000, 1),
-                    "request_id": request_id,
-                },
-            )
-
-    return StreamingResponse(
-        event_stream(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache, no-transform",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
     )
