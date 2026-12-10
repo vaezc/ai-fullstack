@@ -1,3 +1,4 @@
+import asyncio
 import json
 import uuid
 
@@ -10,6 +11,8 @@ from app.db.redis import get_redis
 from app.db.session import async_session_factory
 from app.main import app
 from app.models import User
+from app.routers import chat as chat_router
+from app.services.llm import LLMStreamChunk, LLMToolCall, LLMUsage
 
 
 def _new_user_payload() -> dict[str, str]:
@@ -208,4 +211,169 @@ async def test_hitl_interrupt_approve_cross_thread_memory_and_reject_flow(
             keys.append(f"rate_limit:api_usage:{user_a_id}")
         if user_b_id:
             keys.append(f"rate_limit:api_usage:{user_b_id}")
+        await _cleanup_rate_limit_keys(*keys)
+
+
+@pytest.mark.asyncio
+async def test_semantic_function_calling_hitl_interrupt(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify LLM-returned parallel tool_calls persist checkpoint and emit interrupt SSE."""
+    user = _new_user_payload()
+    user_id: str | None = None
+
+    async def fake_stream_chat_completion(**kwargs):
+        assert kwargs.get("tools"), "HITL tools schema must be passed to LLM"
+        yield LLMStreamChunk(
+            usage=LLMUsage(prompt_tokens=20, completion_tokens=15, total_tokens=35),
+            finish_reason="tool_calls",
+            model="deepseek-flash",
+            tool_calls=[
+                LLMToolCall(
+                    name="save_user_memory",
+                    arguments=json.dumps(
+                        {"category": "profile", "content": "用户叫 Vae，平时主要写 TypeScript 和 FastAPI"},
+                        ensure_ascii=False,
+                    ),
+                ),
+                LLMToolCall(
+                    name="save_user_memory",
+                    arguments=json.dumps(
+                        {"category": "preference", "content": "回答技术问题先给结论再给理由，尽量简洁"},
+                        ensure_ascii=False,
+                    ),
+                ),
+            ],
+        )
+
+    monkeypatch.setattr(chat_router, "stream_chat_completion", fake_stream_chat_completion)
+
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+            reg = await client.post("/users", json=user)
+            assert reg.status_code == 201
+            user_id = reg.json()["user"]["id"]
+
+            login = await client.post(
+                "/auth/login",
+                json={"email": user["email"], "password": user["password"]},
+                headers={"X-Forwarded-For": "198.51.100.63"},
+            )
+            assert login.status_code == 200
+            headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+            conv = await client.post("/conversations", json={}, headers=headers)
+            conv_id = conv.json()["conversation"]["id"]
+
+            res = await client.post(
+                f"/conversations/{conv_id}/messages/stream",
+                json={
+                    "content": "对了，我叫 Vae，平时主要写 TypeScript 和 FastAPI，以后回答先给结论再给理由。",
+                    "rag_enabled": False,
+                },
+                headers=headers,
+            )
+            assert res.status_code == 200
+            events = _parse_sse_events(res.text)
+            event_names = [name for name, _ in events]
+            assert event_names == ["meta", "interrupt", "done"]
+
+            interrupt_data = events[1][1]
+            assert interrupt_data["tool_name"] == "save_user_memory"
+            assert interrupt_data["status"] == "waiting_approval"
+            assert "Vae" in interrupt_data["tool_args"]["content"]
+            assert "先给结论" in interrupt_data["tool_args"]["content"]
+            assert events[2][1]["interrupted"] is True
+
+            # Approve and verify memory is actually persisted
+            approved = await client.post(
+                f"/agent/runs/{interrupt_data['run_id']}/resume",
+                json={"decision": "approved"},
+                headers=headers,
+            )
+            assert approved.status_code == 200
+            assert approved.json()["run"]["status"] == "completed"
+            assert "Vae" in approved.json()["created_memory"]["content"]
+    finally:
+        await _cleanup_user(user["email"])
+        keys = ["rate_limit:auth_login:198.51.100.63"]
+        if user_id:
+            keys.append(f"rate_limit:api_usage:{user_id}")
+        await _cleanup_rate_limit_keys(*keys)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_resume_executes_only_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two concurrent approvals of the same run must persist the memory exactly once."""
+    user = _new_user_payload()
+    user_id: str | None = None
+
+    base_settings = get_settings()
+    local_settings = Settings(
+        app_env=base_settings.app_env,
+        database_url=base_settings.database_url,
+        redis_url=base_settings.redis_url,
+        jwt_secret=base_settings.jwt_secret,
+        llm_api_key="",
+        embedding_api_base="",
+        embedding_api_key="",
+        embedding_dim=768,
+    )
+    monkeypatch.setattr("app.routers.agent.get_settings", lambda: local_settings)
+    monkeypatch.setattr("app.routers.chat.get_settings", lambda: local_settings)
+
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+            reg = await client.post("/users", json=user)
+            assert reg.status_code == 201
+            user_id = reg.json()["user"]["id"]
+
+            login = await client.post(
+                "/auth/login",
+                json={"email": user["email"], "password": user["password"]},
+                headers={"X-Forwarded-For": "198.51.100.72"},
+            )
+            headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+            conv = await client.post("/conversations", json={}, headers=headers)
+            conv_id = conv.json()["conversation"]["id"]
+
+            interrupt_res = await client.post(
+                f"/conversations/{conv_id}/messages/stream",
+                json={"content": "记住：并发审批只应写入一次", "rag_enabled": False},
+                headers=headers,
+            )
+            events = _parse_sse_events(interrupt_res.text)
+            interrupt_data = events[1][1]
+            run_id = interrupt_data["run_id"]
+            assert interrupt_data["status"] == "waiting_approval"
+
+            first, second = await asyncio.gather(
+                client.post(
+                    f"/agent/runs/{run_id}/resume",
+                    json={"decision": "approved"},
+                    headers=headers,
+                ),
+                client.post(
+                    f"/agent/runs/{run_id}/resume",
+                    json={"decision": "approved"},
+                    headers=headers,
+                ),
+            )
+            statuses = sorted([first.status_code, second.status_code])
+            assert statuses == [200, 409]
+
+            approved = first if first.status_code == 200 else second
+            assert approved.json()["run"]["status"] == "completed"
+            assert approved.json()["created_memory"]["content"] == "并发审批只应写入一次"
+
+            mems = await client.get("/memories", headers=headers)
+            matching = [
+                m for m in mems.json()["memories"] if m["content"] == "并发审批只应写入一次"
+            ]
+            assert len(matching) == 1
+    finally:
+        await _cleanup_user(user["email"])
+        keys = ["rate_limit:auth_login:198.51.100.72"]
+        if user_id:
+            keys.append(f"rate_limit:api_usage:{user_id}")
         await _cleanup_rate_limit_keys(*keys)

@@ -28,8 +28,10 @@ from app.schemas.chat import (
     MessageRead,
 )
 from app.services.agent import (
+    HITL_TOOLS_SCHEMA,
     ToolProposal,
     build_memory_context,
+    build_tool_proposal_from_calls,
     detect_hitl_tool_proposal,
     search_user_memories,
 )
@@ -331,6 +333,58 @@ async def _assemble_prompt_context(
     return prompt_messages, citations, memories_payload
 
 
+async def _persist_hitl_interrupt(
+    *,
+    tool_proposal: ToolProposal,
+    user_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    user_message_id: uuid.UUID,
+    user_prompt: str,
+    effective_model: str,
+    provider: str,
+    rag_enabled: bool,
+) -> tuple[dict[str, Any], str]:
+    """Persist an AgentRun checkpoint & interrupt message in a short standalone DB transaction."""
+    async with async_session_factory() as interrupt_session:
+        agent_run = AgentRun(
+            user_id=user_id,
+            conversation_id=conversation_id,
+            status="waiting_approval",
+            pending_tool_name=tool_proposal.tool_name,
+            pending_tool_args=tool_proposal.tool_args,
+            checkpoint_json={
+                "user_message_id": str(user_message_id),
+                "user_prompt": user_prompt,
+                "model": effective_model,
+                "rag_enabled": rag_enabled,
+            },
+        )
+        interrupt_session.add(agent_run)
+        await interrupt_session.flush()
+
+        interrupt_payload = {
+            "run_id": str(agent_run.id),
+            "status": "waiting_approval",
+            "tool_name": tool_proposal.tool_name,
+            "tool_args": tool_proposal.tool_args,
+            "reason": tool_proposal.reason,
+        }
+        interrupt_msg = Message(
+            conversation_id=conversation_id,
+            role="assistant",
+            content=tool_proposal.summary_text,
+            metadata_json={
+                "model": effective_model,
+                "provider": provider,
+                "interrupt": interrupt_payload,
+            },
+        )
+        interrupt_session.add(interrupt_msg)
+        await interrupt_session.flush()
+        await interrupt_session.commit()
+        return interrupt_payload, str(interrupt_msg.id)
+
+
 async def _stream_and_persist_reply(
     *,
     request: Request,
@@ -339,6 +393,7 @@ async def _stream_and_persist_reply(
     conversation_id: uuid.UUID,
     conversation_title: str,
     user_message_id: uuid.UUID,
+    user_prompt: str,
     effective_model: str,
     provider: str,
     rag_enabled: bool,
@@ -353,8 +408,10 @@ async def _stream_and_persist_reply(
     chunk_count = 0
     final_model = effective_model
     final_usage: LLMUsage | None = None
+    semantic_proposal: ToolProposal | None = None
     was_aborted = False
     stream_error: str | None = None
+    persist_error: str | None = None
 
     yield _format_sse(
         "meta",
@@ -378,6 +435,7 @@ async def _stream_and_persist_reply(
             settings=settings,
             rag_enabled=rag_enabled,
             citations=citations,
+            tools=HITL_TOOLS_SCHEMA,
         ):
             if await request.is_disconnected():
                 was_aborted = True
@@ -391,6 +449,10 @@ async def _stream_and_persist_reply(
                 yield _format_sse("delta", {"content": chunk.delta})
             if chunk.usage is not None:
                 final_usage = chunk.usage
+            if chunk.tool_calls and semantic_proposal is None:
+                semantic_proposal = build_tool_proposal_from_calls(
+                    [(call.name, call.arguments) for call in chunk.tool_calls]
+                )
     except asyncio.CancelledError:
         was_aborted = True
         raise
@@ -400,7 +462,7 @@ async def _stream_and_persist_reply(
     finally:
         full_content = "".join(parts).strip()
         assistant_message_id: uuid.UUID | None = None
-        if full_content:
+        if full_content and semantic_proposal is None:
             if final_usage is None:
                 prompt_tokens = estimate_messages_tokens(prompt_messages)
                 completion_tokens = estimate_tokens(full_content)
@@ -426,6 +488,67 @@ async def _stream_and_persist_reply(
                 )
             except Exception:
                 assistant_message_id = None
+                persist_error = "回复已生成但保存失败，刷新后可能丢失，请稍后重试。"
+                record_step("chat.persist.failed", statement="assistant reply persistence raised")
+
+    if not was_aborted and stream_error is None and persist_error is not None:
+        # Generation succeeded but persistence failed: surface an error instead of a
+        # normal `done`, so the client never reports a reply that cannot be reloaded.
+        yield _format_sse(
+            "error",
+            {
+                "detail": persist_error,
+                "request_id": request_id,
+                "persist_failed": True,
+            },
+        )
+        return
+
+    if not was_aborted and stream_error is None and semantic_proposal is not None:
+        interrupt_payload, interrupt_msg_id = await _persist_hitl_interrupt(
+            tool_proposal=semantic_proposal,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            user_message_id=user_message_id,
+            user_prompt=user_prompt,
+            effective_model=final_model,
+            provider=provider,
+            rag_enabled=rag_enabled,
+        )
+        yield _format_sse(
+            "interrupt",
+            {
+                **interrupt_payload,
+                "message_id": interrupt_msg_id,
+                "summary": semantic_proposal.summary_text,
+                "request_id": request_id,
+            },
+        )
+        usage_payload = (
+            {
+                "prompt_tokens": final_usage.prompt_tokens,
+                "completion_tokens": final_usage.completion_tokens,
+                "total_tokens": final_usage.total_tokens,
+            }
+            if final_usage is not None
+            else {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        )
+        yield _format_sse(
+            "done",
+            {
+                "message_id": interrupt_msg_id,
+                "conversation_id": str(conversation_id),
+                "conversation_title": conversation_title,
+                "model": final_model,
+                "provider": provider,
+                "interrupted": True,
+                "usage": usage_payload,
+                "chunk_count": chunk_count,
+                "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+                "request_id": request_id,
+            },
+        )
+        return
 
     if not was_aborted and stream_error is None:
         usage_payload = (
@@ -665,6 +788,7 @@ async def stream_message(
             conversation_id=conversation_id,
             conversation_title=conversation_title,
             user_message_id=user_message_id,
+            user_prompt=trimmed,
             effective_model=effective_model,
             provider=provider,
             rag_enabled=payload.rag_enabled,

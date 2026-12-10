@@ -164,9 +164,16 @@ async def resume_agent_run(
     session: Annotated[AsyncSession, Depends(get_db)],
 ):
     """Resume a paused HITL agent checkpoint with human approval or rejection."""
-    stmt = select(AgentRun).where(
-        AgentRun.id == run_id,
-        AgentRun.user_id == current_user.id,
+    # Lock the run row so concurrent approvals serialize: the second request blocks until
+    # the first commits, then observes the terminal status and returns 409 instead of
+    # duplicating the memory/document write.
+    stmt = (
+        select(AgentRun)
+        .where(
+            AgentRun.id == run_id,
+            AgentRun.user_id == current_user.id,
+        )
+        .with_for_update()
     )
     run = (await session.execute(stmt)).scalar_one_or_none()
     if run is None:

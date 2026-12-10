@@ -2,7 +2,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 import httpx
@@ -20,11 +20,18 @@ class LLMUsage:
 
 
 @dataclass(slots=True)
+class LLMToolCall:
+    name: str
+    arguments: str
+
+
+@dataclass(slots=True)
 class LLMStreamChunk:
     delta: str | None = None
     usage: LLMUsage | None = None
     finish_reason: str | None = None
     model: str | None = None
+    tool_calls: list[LLMToolCall] | None = None
 
 
 class LLMError(Exception):
@@ -100,6 +107,7 @@ async def _stream_openai_compatible(
     messages: list[dict[str, str]],
     model: str,
     settings: Settings,
+    tools: list[dict[str, Any]] | None = None,
     http_client: httpx.AsyncClient | None = None,
 ) -> AsyncIterator[LLMStreamChunk]:
     """Stream tokens from an OpenAI-compatible /chat/completions endpoint."""
@@ -108,12 +116,15 @@ async def _stream_openai_compatible(
         "Authorization": f"Bearer {settings.llm_api_key.strip()}",
         "Content-Type": "application/json",
     }
-    payload = {
+    payload: dict[str, Any] = {
         "model": model,
         "messages": messages,
         "stream": True,
         "stream_options": {"include_usage": True},
     }
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
 
     owns_client = http_client is None
     is_local_host = urlparse(endpoint).hostname in {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
@@ -123,6 +134,7 @@ async def _stream_openai_compatible(
     )
 
     collected_parts: list[str] = []
+    tool_call_buffers: dict[int, dict[str, str]] = {}
     observed_usage: LLMUsage | None = None
     observed_model = model
     finish_reason: str | None = None
@@ -188,6 +200,20 @@ async def _stream_openai_compatible(
                     if isinstance(delta_text, str) and delta_text:
                         collected_parts.append(delta_text)
                         yield LLMStreamChunk(delta=delta_text, model=observed_model)
+
+                    delta_tool_calls = delta_obj.get("tool_calls")
+                    if isinstance(delta_tool_calls, list):
+                        for tc in delta_tool_calls:
+                            if not isinstance(tc, dict):
+                                continue
+                            idx = int(tc.get("index", 0))
+                            buf = tool_call_buffers.setdefault(idx, {"name": "", "arguments": ""})
+                            fn = tc.get("function")
+                            if isinstance(fn, dict):
+                                if isinstance(fn.get("name"), str):
+                                    buf["name"] += fn["name"]
+                                if isinstance(fn.get("arguments"), str):
+                                    buf["arguments"] += fn["arguments"]
     except LLMError:
         raise
     except httpx.TimeoutException:
@@ -197,6 +223,12 @@ async def _stream_openai_compatible(
     finally:
         if owns_client:
             await client.aclose()
+
+    assembled_tool_calls = [
+        LLMToolCall(name=buf["name"].strip(), arguments=buf["arguments"])
+        for _, buf in sorted(tool_call_buffers.items())
+        if buf["name"].strip()
+    ]
 
     if observed_usage is None:
         prompt_tokens = estimate_messages_tokens(messages)
@@ -209,8 +241,9 @@ async def _stream_openai_compatible(
 
     yield LLMStreamChunk(
         usage=observed_usage,
-        finish_reason=finish_reason or "stop",
+        finish_reason=finish_reason or ("tool_calls" if assembled_tool_calls else "stop"),
         model=observed_model,
+        tool_calls=assembled_tool_calls or None,
     )
 
 
@@ -221,6 +254,7 @@ async def stream_chat_completion(
     settings: Settings,
     rag_enabled: bool = False,
     citations: list[dict] | None = None,
+    tools: list[dict[str, Any]] | None = None,
     http_client: httpx.AsyncClient | None = None,
 ) -> AsyncIterator[LLMStreamChunk]:
     """Stream assistant tokens from either OpenAI-compatible upstream or local mock provider."""
@@ -234,6 +268,7 @@ async def stream_chat_completion(
         messages=messages,
         model=model,
         settings=settings,
+        tools=tools,
         http_client=http_client,
     ):
         yield chunk

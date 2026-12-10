@@ -11,6 +11,7 @@ from app.db.redis import get_redis
 from app.db.session import async_session_factory
 from app.main import app
 from app.models import User
+from app.routers import chat as chat_router
 from app.services.llm import LLMError, stream_chat_completion
 
 
@@ -200,6 +201,67 @@ async def test_chat_stream_persists_messages_usage_and_isolates_users(
             keys.append(f"rate_limit:api_usage:{user_a_id}")
         if user_b_id:
             keys.append(f"rate_limit:api_usage:{user_b_id}")
+        await _cleanup_rate_limit_keys(*keys)
+
+
+async def test_stream_reports_persistence_failure_instead_of_fake_done(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If persisting the assistant reply fails, emit an error event, not a normal done."""
+    user = _new_user_payload()
+    user_id: str | None = None
+
+    base_settings = get_settings()
+    mock_settings = Settings(
+        app_env=base_settings.app_env,
+        database_url=base_settings.database_url,
+        redis_url=base_settings.redis_url,
+        jwt_secret=base_settings.jwt_secret,
+        llm_api_key="",
+        llm_model="gpt-4o-mini",
+    )
+    monkeypatch.setattr("app.routers.chat.get_settings", lambda: mock_settings)
+
+    async def _boom(**kwargs):
+        raise OSError("simulated disk failure")
+
+    monkeypatch.setattr(chat_router, "_persist_assistant_result", _boom)
+
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            reg = await client.post("/users", json=user)
+            assert reg.status_code == 201
+            user_id = reg.json()["user"]["id"]
+            login = await client.post(
+                "/auth/login",
+                json={"email": user["email"], "password": user["password"]},
+                headers={"X-Forwarded-For": "198.51.100.71"},
+            )
+            headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+            conv = await client.post("/conversations", json={}, headers=headers)
+            conv_id = conv.json()["conversation"]["id"]
+
+            stream_res = await client.post(
+                f"/conversations/{conv_id}/messages/stream",
+                json={"content": "这条回复会落库失败", "rag_enabled": False},
+                headers=headers,
+            )
+            assert stream_res.status_code == 200
+
+            events = _parse_sse_events(stream_res.text)
+            event_names = [name for name, _ in events]
+            assert "error" in event_names
+            assert "done" not in event_names
+
+            error_payload = next(data for name, data in events if name == "error")
+            assert error_payload.get("persist_failed") is True
+            assert "保存失败" in error_payload["detail"]
+    finally:
+        await _cleanup_user(user["email"])
+        keys = ["rate_limit:auth_login:198.51.100.71"]
+        if user_id:
+            keys.append(f"rate_limit:api_usage:{user_id}")
         await _cleanup_rate_limit_keys(*keys)
 
 
