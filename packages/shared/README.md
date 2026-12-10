@@ -93,6 +93,18 @@ JSON 请求 `{"email":"learner@example.com","password":"..."}`（受基于 IP �
 - `DELETE /documents/{document_id}`：删除文档并级联删除全部 `document_chunks`。
 - `POST /documents/search`：请求 `{"query": "...", "top_k": 3}`，返回按 `pgvector` 余弦相似度降序排列的 Top-K 切片（含 `filename`、`chunk_index`、`score`、`content`）。当对话开启 `rag_enabled: true` 时，自动召回并注入系统提示词，同时通过 SSE `meta.citations` 与持久化 `metadata_json.citations` 返回前端展示。
 
+## Persistent Agent：跨会话长期记忆与 HITL 断点审批（Day 5.5）
+
+参考 LangChain《Building Persistent Agents》核心原语，基于 PostgreSQL + `pgvector` 实现无黑盒持久化状态：
+
+- **长期记忆存储（Memory Store）**：
+  - `GET /memories` / `POST /memories`（`201`）/ `DELETE /memories/{memory_id}`：按 `current_user.id` 隔离并向量化存入 `user_memories`（768 维 HNSW）。
+  - 每次发消息时自动召回 Top-3 跨会话长期记忆并注入系统上下文，通过 SSE `meta.memories` 返回前端展示。
+- **人工审批中断与断点恢复（HITL Interrupt & Resume）**：
+  - 当检测到敏感写入工具意图（如「记住：…」→ `save_user_memory`、「保存到知识库：…」→ `save_knowledge_note`），后端写入 `agent_runs` 断点（`status: "waiting_approval"`），在 SSE 流中推送 `event: interrupt` 并立刻释放连接与算力。
+  - `GET /agent/runs`：查看当前用户持久化的审批任务记录。
+  - `POST /agent/runs/{run_id}/resume`：提交 `{"decision": "approved" | "rejected", "edited_content"?: "..."}` 从数据库断点恢复执行；重复提交返回 `409`。
+
 ## 健康与就绪检查
 
 ### `GET /health`（Liveness）

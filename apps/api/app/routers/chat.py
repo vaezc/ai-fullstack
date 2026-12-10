@@ -15,7 +15,7 @@ from app.core.config import get_settings
 from app.core.deps import require_authenticated_user
 from app.core.observability import current_trace, record_step, trace_payload
 from app.db.session import async_session_factory, get_db
-from app.models import Conversation, Message, TokenUsageLog, User
+from app.models import AgentRun, Conversation, Message, TokenUsageLog, User
 from app.schemas.chat import (
     ChatStreamRequest,
     ConversationCreate,
@@ -25,6 +25,11 @@ from app.schemas.chat import (
     ConversationResponse,
     MessageListResponse,
     MessageRead,
+)
+from app.services.agent import (
+    build_memory_context,
+    detect_hitl_tool_proposal,
+    search_user_memories,
 )
 from app.services.llm import (
     LLMError,
@@ -305,6 +310,104 @@ async def stream_message(
             pass
         raise HTTPException(status_code=503, detail="数据库暂时不可用，请稍后重试。") from None
 
+    trace = current_trace.get()
+    request_id = trace.request_id if trace is not None else uuid.uuid4().hex[:12]
+    conversation_title = conversation.title
+    user_message_id = user_message.id
+    user_id = current_user.id
+
+    # Human-in-the-Loop (HITL) Interrupt: sensitive write tools checkpoint to DB and release compute immediately.
+    tool_proposal = detect_hitl_tool_proposal(trimmed)
+    if tool_proposal is not None:
+        agent_run = AgentRun(
+            user_id=user_id,
+            conversation_id=conversation.id,
+            status="waiting_approval",
+            pending_tool_name=tool_proposal.tool_name,
+            pending_tool_args=tool_proposal.tool_args,
+            checkpoint_json={
+                "user_message_id": str(user_message_id),
+                "user_prompt": trimmed,
+                "model": effective_model,
+                "rag_enabled": payload.rag_enabled,
+            },
+        )
+        session.add(agent_run)
+        await session.flush()
+
+        interrupt_payload = {
+            "run_id": str(agent_run.id),
+            "status": "waiting_approval",
+            "tool_name": tool_proposal.tool_name,
+            "tool_args": tool_proposal.tool_args,
+            "reason": tool_proposal.reason,
+        }
+        interrupt_msg = Message(
+            conversation_id=conversation.id,
+            role="assistant",
+            content=tool_proposal.summary_text,
+            metadata_json={
+                "model": effective_model,
+                "provider": provider,
+                "interrupt": interrupt_payload,
+            },
+        )
+        session.add(interrupt_msg)
+        await session.flush()
+        await session.commit()
+        interrupt_msg_id = str(interrupt_msg.id)
+        await session.close()
+
+        async def interrupt_stream():
+            yield _format_sse(
+                "meta",
+                {
+                    "request_id": request_id,
+                    "conversation_id": str(conversation_id),
+                    "conversation_title": conversation_title,
+                    "user_message_id": str(user_message_id),
+                    "model": effective_model,
+                    "provider": provider,
+                    "rag_enabled": payload.rag_enabled,
+                    "citations": [],
+                    "memories": [],
+                },
+            )
+            yield _format_sse(
+                "interrupt",
+                {
+                    **interrupt_payload,
+                    "message_id": interrupt_msg_id,
+                    "summary": tool_proposal.summary_text,
+                    "request_id": request_id,
+                },
+            )
+            yield _format_sse(
+                "done",
+                {
+                    "message_id": interrupt_msg_id,
+                    "conversation_id": str(conversation_id),
+                    "conversation_title": conversation_title,
+                    "model": effective_model,
+                    "provider": provider,
+                    "interrupted": True,
+                    "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+                    "chunk_count": 0,
+                    "duration_ms": 1.0,
+                    "request_id": request_id,
+                },
+            )
+
+        return StreamingResponse(
+            interrupt_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache, no-transform",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
     history_stmt = (
         select(Message)
         .where(Message.conversation_id == conversation.id)
@@ -316,6 +419,35 @@ async def stream_message(
     prompt_messages: list[dict[str, str]] = [
         {"role": "system", "content": settings.llm_system_prompt}
     ]
+
+    # Cross-thread Long-Term Memory Store recall
+    recalled_memories = await search_user_memories(
+        session=session,
+        user_id=current_user.id,
+        query=trimmed,
+        settings=settings,
+        top_k=3,
+    )
+    memories_payload = [
+        {
+            "id": str(item.id),
+            "category": item.category,
+            "content": item.content,
+            "score": item.score,
+        }
+        for item in recalled_memories
+    ]
+    if recalled_memories:
+        prompt_messages.append(
+            {
+                "role": "system",
+                "content": (
+                    "以下是该用户的跨会话长期记忆（偏好/背景），请在回答时自然遵循：\n"
+                    + build_memory_context(recalled_memories)
+                ),
+            }
+        )
+
     citations: list[dict[str, Any]] = []
     if payload.rag_enabled:
         try:
@@ -354,15 +486,8 @@ async def stream_message(
         if item.role in {"user", "assistant"}:
             prompt_messages.append({"role": item.role, "content": item.content})
 
-    conversation_title = conversation.title
-    user_message_id = user_message.id
-    user_id = current_user.id
-
     # Release the request-scoped DB session before holding the HTTP stream open.
     await session.close()
-
-    trace = current_trace.get()
-    request_id = trace.request_id if trace is not None else uuid.uuid4().hex[:12]
 
     async def event_stream():
         started = time.perf_counter()
@@ -384,6 +509,7 @@ async def stream_message(
                 "provider": provider,
                 "rag_enabled": payload.rag_enabled,
                 "citations": citations,
+                "memories": memories_payload,
             },
         )
 

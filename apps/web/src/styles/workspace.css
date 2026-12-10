@@ -626,6 +626,57 @@
   background: var(--badge-ok-bg);
 }
 
+.memory-tag {
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--system-event-bg);
+  color: var(--system-event-fg);
+}
+
+.hitl-card {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--system-event-border);
+  background: var(--surface-inset);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hitl-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hitl-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--badge-ok-bg);
+  color: var(--badge-ok-fg);
+}
+
+.hitl-tool {
+  font-size: 11px;
+  color: var(--ui-muted-foreground);
+}
+
+.hitl-reason {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ui-muted-foreground);
+}
+
+.hitl-actions {
+  display: flex;
+  gap: 8px;
+}
+
 .message-bubble p {
   margin: 0;
   white-space: pre-wrap;

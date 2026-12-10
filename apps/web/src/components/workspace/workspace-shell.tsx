@@ -16,6 +16,7 @@ import {
 import { colorScheme } from "@/lib/theme";
 import {
   API_BASE,
+  type AgentInterrupt,
   type ApiResult,
   type BackendConversation,
   type BackendMessage,
@@ -25,11 +26,13 @@ import {
   type HealthSnapshot,
   type KnowledgeDocument,
   type PublicUser,
+  type RecalledMemory,
   type RequestLogEntry,
   type RetrievedChunk,
   type TokenUsage,
   type TraceStep,
   type UsageSummary,
+  type UserMemory,
   type ViewMode,
 } from "@/lib/types";
 import { ChatPanel } from "./chat-panel";
@@ -74,6 +77,8 @@ function mapBackendMessage(item: BackendMessage): ChatMessage {
     model: meta?.model,
     usage: meta?.usage,
     citations: meta?.citations,
+    memories: meta?.memories,
+    interrupt: meta?.interrupt,
     aborted: meta?.aborted,
   };
 }
@@ -93,6 +98,8 @@ export function WorkspaceShell() {
   const [usageLoading, setUsageLoading] = useState(false);
   const [documents, setDocuments] = useState<KnowledgeDocument[]>([]);
   const [documentsLoading, setDocumentsLoading] = useState(false);
+  const [memories, setMemories] = useState<UserMemory[]>([]);
+  const [resumingRunId, setResumingRunId] = useState<string | null>(null);
   const [registerOpen, setRegisterOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -257,6 +264,22 @@ export function WorkspaceShell() {
     }
   }, []);
 
+  const loadMemories = useCallback(async () => {
+    try {
+      const response = await fetch(`${API_BASE}/memories`, {
+        credentials: "include",
+        cache: "no-store",
+      });
+      if (!response.ok) return;
+      const result: ApiResult = sanitizeApiResult(await response.json());
+      if (Array.isArray(result.memories)) {
+        setMemories(result.memories);
+      }
+    } catch {
+      // Ignore offline/initial probe errors.
+    }
+  }, []);
+
   useEffect(() => {
     void checkHealth();
   }, [checkHealth]);
@@ -276,6 +299,7 @@ export function WorkspaceShell() {
           void fetchUsageSummary(false);
           void loadConversations();
           void loadDocuments();
+          void loadMemories();
         }
       } catch {
         // Ignore offline/initial unauthenticated probe errors.
@@ -285,7 +309,7 @@ export function WorkspaceShell() {
     return () => {
       cancelled = true;
     };
-  }, [fetchUsageSummary, loadConversations, loadDocuments]);
+  }, [fetchUsageSummary, loadConversations, loadDocuments, loadMemories]);
 
   const activeConversation = useMemo(
     () =>
@@ -600,15 +624,40 @@ export function WorkspaceShell() {
             const nextCitations = Array.isArray(data.citations)
               ? (data.citations as ChatCitation[])
               : undefined;
+            const nextMemories = Array.isArray(data.memories)
+              ? (data.memories as RecalledMemory[])
+              : undefined;
             updateAssistantMessage(
               (msg) => ({
                 ...msg,
                 provider: streamProvider ?? msg.provider,
                 model: streamModel,
                 citations: nextCitations ?? msg.citations,
+                memories: nextMemories ?? msg.memories,
               }),
               nextTitle
             );
+          } else if (event === "interrupt") {
+            const interruptInfo: AgentInterrupt = {
+              run_id: String(data.run_id ?? ""),
+              status: String(data.status ?? "waiting_approval"),
+              tool_name: String(data.tool_name ?? ""),
+              tool_args:
+                data.tool_args && typeof data.tool_args === "object"
+                  ? (data.tool_args as Record<string, unknown>)
+                  : {},
+              reason: String(data.reason ?? ""),
+            };
+            const summaryText =
+              typeof data.summary === "string"
+                ? data.summary
+                : "等待人工审批后继续执行。";
+            updateAssistantMessage((msg) => ({
+              ...msg,
+              content: summaryText,
+              interrupt: interruptInfo,
+              streaming: false,
+            }));
           } else if (event === "delta") {
             const deltaText =
               typeof data.content === "string" ? data.content : "";
@@ -758,6 +807,139 @@ export function WorkspaceShell() {
     void fetchUsageSummary(false);
     void loadConversations(systemMsg);
     void loadDocuments();
+    void loadMemories();
+  }
+
+  async function handleCreateMemory(content: string): Promise<string | null> {
+    const started = performance.now();
+    try {
+      const response = await fetch(`${API_BASE}/memories`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content, category: "preference" }),
+      });
+      const result: ApiResult = sanitizeApiResult(await response.json());
+      handleRequestLogged({
+        id: createId("log"),
+        method: "POST",
+        path: "/memories",
+        status: response.status,
+        durationMs: Math.round(performance.now() - started),
+        timestamp: new Date().toISOString(),
+        requestSummary: { category: "preference", length: content.length },
+        result,
+      });
+      if (!response.ok || !result.memory) {
+        return formatApiError(
+          result,
+          `保存记忆失败（HTTP ${response.status}）`,
+          response.headers.get("Retry-After")
+        );
+      }
+      setMemories((prev) => [result.memory!, ...prev]);
+      return null;
+    } catch {
+      return "无法连接长期记忆接口，请确认后端已启动。";
+    }
+  }
+
+  async function handleDeleteMemory(memoryId: string): Promise<void> {
+    const started = performance.now();
+    try {
+      const response = await fetch(`${API_BASE}/memories/${memoryId}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      const result: ApiResult = sanitizeApiResult(await response.json());
+      handleRequestLogged({
+        id: createId("log"),
+        method: "DELETE",
+        path: `/memories/${memoryId}`,
+        status: response.status,
+        durationMs: Math.round(performance.now() - started),
+        timestamp: new Date().toISOString(),
+        requestSummary: { memory_id: memoryId },
+        result,
+      });
+      if (response.ok) {
+        setMemories((prev) => prev.filter((item) => item.id !== memoryId));
+      }
+    } catch {
+      // Ignore network errors.
+    }
+  }
+
+  async function handleResumeAgentRun(
+    runId: string,
+    decision: "approved" | "rejected"
+  ): Promise<void> {
+    setResumingRunId(runId);
+    const started = performance.now();
+    try {
+      const response = await fetch(`${API_BASE}/agent/runs/${runId}/resume`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ decision }),
+      });
+      const result: ApiResult = sanitizeApiResult(await response.json());
+      const logId = createId("log");
+      handleRequestLogged({
+        id: logId,
+        method: "POST",
+        path: `/agent/runs/${runId}/resume`,
+        status: response.status,
+        durationMs: Math.round(performance.now() - started),
+        timestamp: new Date().toISOString(),
+        requestSummary: { run_id: runId, decision },
+        result,
+      });
+      if (!response.ok || !result.run) return;
+
+      const updatedStatus = result.run.status;
+      setConversations((prev) =>
+        prev.map((conv) => {
+          const hasRun = conv.messages.some(
+            (m) => m.interrupt?.run_id === runId
+          );
+          if (!hasRun) return conv;
+          const nextMessages = conv.messages.map((m) =>
+            m.interrupt?.run_id === runId
+              ? {
+                  ...m,
+                  interrupt: {
+                    ...m.interrupt,
+                    status: updatedStatus,
+                    decision,
+                  },
+                }
+              : m
+          );
+          if (result.message) {
+            nextMessages.push({
+              ...mapBackendMessage(result.message),
+              requestLogId: logId,
+            });
+          }
+          return {
+            ...conv,
+            updatedAt: new Date().toISOString(),
+            messages: nextMessages,
+            messageCount: nextMessages.length,
+          };
+        })
+      );
+
+      if (result.created_memory) {
+        setMemories((prev) => [result.created_memory!, ...prev]);
+      }
+      if (result.created_document) {
+        setDocuments((prev) => [result.created_document!, ...prev]);
+      }
+    } finally {
+      setResumingRunId(null);
+    }
   }
 
   async function handleUploadDocument(payload: {
@@ -934,6 +1116,7 @@ export function WorkspaceShell() {
       setCurrentUser(null);
       setUsageSummary(null);
       setDocuments([]);
+      setMemories([]);
     }
   }
 
@@ -983,10 +1166,14 @@ export function WorkspaceShell() {
               ragEnabled={ragEnabled}
               draft={draft}
               isStreaming={isStreaming}
+              resumingRunId={resumingRunId}
               onRagChange={setRagEnabled}
               onDraftChange={setDraft}
               onSendMessage={(text) => void handleSendMessage(text)}
               onStopStreaming={handleStopStreaming}
+              onResumeAgentRun={(runId, decision) =>
+                void handleResumeAgentRun(runId, decision)
+              }
               onOpenLogin={() => setLoginOpen(true)}
               onOpenRegister={() => setRegisterOpen(true)}
               onOpenInspectorForLog={(logId) => openInspectorForLog(logId)}
@@ -995,6 +1182,7 @@ export function WorkspaceShell() {
             <KnowledgePanel
               currentUser={currentUser}
               documents={documents}
+              memories={memories}
               loading={documentsLoading}
               onBackToChat={() => setActiveView("chat")}
               onOpenLogin={() => setLoginOpen(true)}
@@ -1002,6 +1190,8 @@ export function WorkspaceShell() {
               onUploadDocument={handleUploadDocument}
               onDeleteDocument={handleDeleteDocument}
               onSearchDocuments={handleSearchDocuments}
+              onCreateMemory={handleCreateMemory}
+              onDeleteMemory={handleDeleteMemory}
             />
           </main>
         </Tabs>

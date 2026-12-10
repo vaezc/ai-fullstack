@@ -3,6 +3,7 @@ import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Literal
+from urllib.parse import urlparse
 
 import httpx
 
@@ -115,8 +116,10 @@ async def _stream_openai_compatible(
     }
 
     owns_client = http_client is None
+    is_local_host = urlparse(endpoint).hostname in {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
     client = http_client or httpx.AsyncClient(
-        timeout=httpx.Timeout(settings.llm_timeout_seconds, connect=10.0)
+        timeout=httpx.Timeout(settings.llm_timeout_seconds, connect=10.0),
+        trust_env=not is_local_host,
     )
 
     collected_parts: list[str] = []

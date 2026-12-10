@@ -75,6 +75,43 @@ export type RetrievedChunk = {
   score: number;
 };
 
+export type UserMemory = {
+  id: string;
+  category: string;
+  content: string;
+  source_conversation_id?: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type RecalledMemory = {
+  id: string;
+  category: string;
+  content: string;
+  score: number;
+};
+
+export type AgentInterrupt = {
+  run_id: string;
+  status: "waiting_approval" | "completed" | "rejected" | string;
+  tool_name: string;
+  tool_args: Record<string, unknown>;
+  reason: string;
+  decision?: "approved" | "rejected";
+};
+
+export type AgentRun = {
+  id: string;
+  conversation_id: string;
+  status: string;
+  pending_tool_name?: string | null;
+  pending_tool_args?: Record<string, unknown> | null;
+  decision?: string | null;
+  result_summary?: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
 export type BackendConversation = {
   id: string;
   title: string;
@@ -96,6 +133,8 @@ export type BackendMessage = {
     aborted?: boolean;
     usage?: TokenUsage;
     citations?: ChatCitation[];
+    interrupt?: AgentInterrupt;
+    memories?: RecalledMemory[];
   } | null;
   created_at: string;
 };
@@ -108,9 +147,15 @@ export type ApiResult = {
   conversation?: BackendConversation;
   conversations?: BackendConversation[];
   messages?: BackendMessage[];
+  message?: BackendMessage;
   document?: KnowledgeDocument;
   documents?: KnowledgeDocument[];
   results?: RetrievedChunk[];
+  memory?: UserMemory;
+  memories?: UserMemory[];
+  run?: AgentRun;
+  created_memory?: UserMemory | null;
+  created_document?: KnowledgeDocument | null;
   embedding_provider?: string;
   ok?: boolean;
   detail?: string | ValidationDetail[];
@@ -142,6 +187,8 @@ export type ChatMessage = {
   model?: string;
   usage?: TokenUsage;
   citations?: ChatCitation[];
+  memories?: RecalledMemory[];
+  interrupt?: AgentInterrupt;
   streaming?: boolean;
   aborted?: boolean;
 };
@@ -199,4 +246,9 @@ export const TRACE_STAGE_LABELS: Record<string, [string, string]> = {
   "document.listed": ["已拉取当前用户知识库文档列表", "routers/documents.py · list_documents"],
   "document.deleted": ["文档与全部向量切片已级联删除", "routers/documents.py · delete_document"],
   "rag.searched": ["pgvector 余弦相似度 Top-K 召回完成", "routers/documents.py · search_documents"],
+  "memory.listed": ["已拉取跨会话长期记忆", "routers/agent.py · list_memories"],
+  "memory.created": ["长期记忆已向量化并写入 pgvector", "routers/agent.py · create_memory"],
+  "memory.deleted": ["长期记忆已删除", "routers/agent.py · delete_memory"],
+  "agent.runs.listed": ["已拉取 Agent 断点审批记录", "routers/agent.py · list_agent_runs"],
+  "agent.run.resumed": ["已从数据库断点恢复 Agent 执行", "routers/agent.py · resume_agent_run"],
 };

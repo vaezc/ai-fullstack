@@ -52,6 +52,9 @@ type FetchHandlers = {
   ingestDocument?: { status: number; body: unknown };
   deleteDocument?: { status: number; body: unknown };
   searchDocuments?: { status: number; body: unknown };
+  memories?: { status: number; body: unknown };
+  createMemory?: { status: number; body: unknown };
+  resumeRun?: { status: number; body: unknown };
 };
 
 function createSseResponse(chunks: string[], requestId = "stream-req-1") {
@@ -234,6 +237,62 @@ function setupFetch(
       const cfg = overrides.deleteDocument ?? {
         status: 200,
         body: { ok: true, document_id: "doc-1", request_id: "doc-del-1" },
+      };
+      return new Response(JSON.stringify(cfg.body), { status: cfg.status });
+    }
+    if (target.endsWith("/memories") && method === "GET") {
+      const cfg = overrides.memories ?? {
+        status: 200,
+        body: { memories: [], request_id: "mem-list-1" },
+      };
+      return new Response(JSON.stringify(cfg.body), { status: cfg.status });
+    }
+    if (target.endsWith("/memories") && method === "POST") {
+      const cfg = overrides.createMemory ?? {
+        status: 201,
+        body: {
+          memory: {
+            id: "mem-1",
+            category: "preference",
+            content: "优先用 TypeScript 示例",
+            created_at: "2026-12-09T03:00:00Z",
+            updated_at: "2026-12-09T03:00:00Z",
+          },
+          embedding_provider: "local-hash",
+          request_id: "mem-create-1",
+        },
+      };
+      return new Response(JSON.stringify(cfg.body), { status: cfg.status });
+    }
+    if (target.includes("/agent/runs/") && target.endsWith("/resume") && method === "POST") {
+      const cfg = overrides.resumeRun ?? {
+        status: 200,
+        body: {
+          run: {
+            id: "run-1",
+            conversation_id: "conv-server-1",
+            status: "completed",
+            pending_tool_name: "save_user_memory",
+            decision: "approved",
+            created_at: "2026-12-09T03:00:00Z",
+            updated_at: "2026-12-09T03:00:00Z",
+          },
+          message: {
+            id: "msg-resumed-1",
+            conversation_id: "conv-server-1",
+            role: "assistant",
+            content: "已批准并从断点恢复执行：这条信息已写入你的跨会话长期记忆。",
+            created_at: "2026-12-09T03:00:01Z",
+          },
+          created_memory: {
+            id: "mem-hitl-1",
+            category: "preference",
+            content: "优先用 TypeScript 示例",
+            created_at: "2026-12-09T03:00:01Z",
+            updated_at: "2026-12-09T03:00:01Z",
+          },
+          request_id: "resume-req-1",
+        },
       };
       return new Response(JSON.stringify(cfg.body), { status: cfg.status });
     }
@@ -632,4 +691,49 @@ test("ingests knowledge document, runs pgvector recall search, and renders RAG c
   expect(
     screen.getByText(/\[1\] pgvector-guide\.md · 片段 #0（相似度 87%）/)
   ).toBeTruthy();
+});
+
+test("handles HITL interrupt in chat, approves resume, and syncs cross-thread memory", async () => {
+  const fetcher = setupFetch(201, success, {
+    me: {
+      status: 200,
+      body: { user: mockUser, request_id: "me-200" },
+    },
+    streamSse: [
+      'event: meta\ndata: {"request_id":"hitl-stream-1","conversation_id":"conv-server-1","conversation_title":"记住：优先用 TypeScript 示例","model":"gpt-4o-mini","provider":"mock","rag_enabled":true,"citations":[],"memories":[]}\n\n',
+      'event: interrupt\ndata: {"run_id":"run-1","status":"waiting_approval","tool_name":"save_user_memory","tool_args":{"category":"preference","content":"优先用 TypeScript 示例"},"reason":"写入跨会话长期记忆需人工确认","summary":"计划将以下内容写入你的长期记忆：「优先用 TypeScript 示例」","request_id":"hitl-stream-1"}\n\n',
+      'event: done\ndata: {"message_id":"msg-int-1","conversation_id":"conv-server-1","conversation_title":"记住：优先用 TypeScript 示例","model":"gpt-4o-mini","provider":"mock","interrupted":true,"usage":{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0},"chunk_count":0,"duration_ms":2,"request_id":"hitl-stream-1"}\n\n',
+    ],
+  });
+  const person = userEvent.setup();
+  render(<HomePage />);
+
+  expect((await screen.findAllByText("学习者")).length).toBeGreaterThan(0);
+
+  await person.type(
+    screen.getByLabelText("输入消息"),
+    "记住：优先用 TypeScript 示例"
+  );
+  await person.click(screen.getByRole("button", { name: "发送" }));
+
+  expect(await screen.findByText("人工审批挂起 (HITL)")).toBeTruthy();
+  await person.click(screen.getByRole("button", { name: "批准执行" }));
+
+  expect(
+    await screen.findByText(
+      "已批准并从断点恢复执行：这条信息已写入你的跨会话长期记忆。"
+    )
+  ).toBeTruthy();
+  expect(screen.getByText("已批准并恢复执行")).toBeTruthy();
+
+  expect(
+    fetcher.mock.calls.some(
+      ([url, init]) =>
+        String(url).endsWith("/agent/runs/run-1/resume") &&
+        init?.method === "POST"
+    )
+  ).toBe(true);
+
+  await person.click(screen.getByRole("tab", { name: "知识库" }));
+  expect(await screen.findByText("优先用 TypeScript 示例")).toBeTruthy();
 });

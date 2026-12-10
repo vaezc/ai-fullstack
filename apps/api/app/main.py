@@ -11,6 +11,7 @@ from app.core.config import get_settings, validate_security_settings
 from app.core.observability import RequestTrace, current_trace, record_step, trace_payload
 from app.db.redis import close_redis
 from app.db.session import close_db
+from app.routers.agent import agent_router, memories_router
 from app.routers.auth import router as auth_router
 from app.routers.chat import router as chat_router
 from app.routers.documents import router as documents_router
@@ -59,6 +60,8 @@ app.include_router(auth_router)
 app.include_router(usage_router)
 app.include_router(chat_router)
 app.include_router(documents_router)
+app.include_router(memories_router)
+app.include_router(agent_router)
 
 
 @app.middleware("http")

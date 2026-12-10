@@ -16,11 +16,13 @@ import type {
   KnowledgeDocument,
   PublicUser,
   RetrievedChunk,
+  UserMemory,
 } from "@/lib/types";
 
 type KnowledgePanelProps = {
   currentUser: PublicUser | null;
   documents: KnowledgeDocument[];
+  memories: UserMemory[];
   loading: boolean;
   onBackToChat: () => void;
   onOpenLogin: () => void;
@@ -34,6 +36,8 @@ type KnowledgePanelProps = {
   onSearchDocuments: (
     query: string
   ) => Promise<{ results: RetrievedChunk[]; provider: string; error?: string }>;
+  onCreateMemory: (content: string) => Promise<string | null>;
+  onDeleteMemory: (memoryId: string) => Promise<void>;
 };
 
 function formatFileSize(bytes: number): string {
@@ -45,6 +49,7 @@ function formatFileSize(bytes: number): string {
 export function KnowledgePanel({
   currentUser,
   documents,
+  memories,
   loading,
   onBackToChat,
   onOpenLogin,
@@ -52,12 +57,18 @@ export function KnowledgePanel({
   onUploadDocument,
   onDeleteDocument,
   onSearchDocuments,
+  onCreateMemory,
+  onDeleteMemory,
 }: KnowledgePanelProps) {
   const [filename, setFilename] = useState("notes.md");
   const [content, setContent] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+
+  const [memoryDraft, setMemoryDraft] = useState("");
+  const [savingMemory, setSavingMemory] = useState(false);
+  const [memoryError, setMemoryError] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [searching, setSearching] = useState(false);
@@ -143,6 +154,24 @@ export function KnowledgePanel({
       }
     } finally {
       setSearching(false);
+    }
+  }
+
+  async function handleMemorySubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmed = memoryDraft.trim();
+    if (!trimmed) return;
+    setSavingMemory(true);
+    setMemoryError(null);
+    try {
+      const err = await onCreateMemory(trimmed);
+      if (err) {
+        setMemoryError(err);
+      } else {
+        setMemoryDraft("");
+      }
+    } finally {
+      setSavingMemory(false);
     }
   }
 
@@ -387,6 +416,71 @@ export function KnowledgePanel({
                         </ol>
                       )}
                     </div>
+                  )}
+                </section>
+
+                <section
+                  className="knowledge-card"
+                  aria-label="跨会话长期记忆管理"
+                >
+                  <div className="knowledge-card-head">
+                    <div>
+                      <h2>跨会话长期记忆（{memories.length}）</h2>
+                      <p>
+                        跨对话自动召回的个人偏好与背景；也可在对话中说「记住：…」触发人工审批写入。
+                      </p>
+                    </div>
+                  </div>
+
+                  <form
+                    className="recall-form"
+                    onSubmit={(event) => void handleMemorySubmit(event)}
+                  >
+                    <Input
+                      aria-label="新增长期记忆"
+                      value={memoryDraft}
+                      onChange={(event: ChangeEvent<HTMLInputElement>) =>
+                        setMemoryDraft(event.target.value)
+                      }
+                      placeholder="例如：回答前端问题时请优先使用 TypeScript 与简洁示例"
+                    />
+                    <Button
+                      className="send-btn"
+                      type="submit"
+                      disabled={savingMemory || memoryDraft.trim().length === 0}
+                    >
+                      {savingMemory ? "保存中…" : "保存记忆"}
+                    </Button>
+                  </form>
+
+                  {memoryError && (
+                    <div className="knowledge-alert" role="alert">
+                      {memoryError}
+                    </div>
+                  )}
+
+                  {memories.length === 0 ? (
+                    <p className="recall-empty">
+                      暂无跨会话长期记忆。保存后，新建任意对话都会自动按相关性注入。
+                    </p>
+                  ) : (
+                    <ul className="doc-list">
+                      {memories.map((mem) => (
+                        <li key={mem.id} className="doc-item">
+                          <div className="doc-info">
+                            <strong>{mem.content}</strong>
+                            <span>分类：{mem.category}</span>
+                          </div>
+                          <Button
+                            className="ghost-sm-btn"
+                            aria-label={`删除记忆 ${mem.content.slice(0, 12)}`}
+                            onClick={() => void onDeleteMemory(mem.id)}
+                          >
+                            删除
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
                   )}
                 </section>
               </div>

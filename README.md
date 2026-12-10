@@ -86,6 +86,11 @@ FROM users WHERE id = '响应中的用户 UUID';
 - 对话接口 `POST /conversations/{id}/messages/stream` 在 `rag_enabled: true` 时自动执行用户隔离的 Top-K 向量检索，将命中片段注入系统上下文，并通过 SSE `meta.citations` 与数据库 `metadata_json.citations` 返回引用来源。
 - 前端「知识库」面板支持 `.md`/`.txt` 文件上传与粘贴文本入库、文档列表管理与 `pgvector` 实时召回测试；对话页助手气泡下方直接展示本次命中的文档参考来源与相似度分数。
 
+## Day 5.5：Persistent Agent（跨会话长期记忆 + HITL 断点审批恢复）
+
+- 新增 `user_memories`（768 维 `pgvector` 跨会话长期记忆）与 `agent_runs`（持久化 Checkpoint 审批表）及迁移 `0003_persistent_agent`。
+- 提供 `GET/POST/DELETE /memories`、`GET /agent/runs` 与 `POST /agent/runs/{id}/resume`；发消息时自动跨会话召回用户长期记忆，遇到敏感写入意图（如「记住：…」「保存到知识库：…」）自动触发 `event: interrupt` 挂起并释放连接，前端对话气泡内联渲染「批准执行 / 拒绝」审批卡片，批准后从断点恢复落库。
+
 ## 7 天演进路线
 
 - Day 1：Monorepo 骨架 + Docker (`pgvector` / `redis`) + 前后端 `/health` 联调

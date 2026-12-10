@@ -26,10 +26,12 @@ type ChatPanelProps = {
   ragEnabled: boolean;
   draft: string;
   isStreaming: boolean;
+  resumingRunId: string | null;
   onRagChange: (enabled: boolean) => void;
   onDraftChange: (value: string) => void;
   onSendMessage: (text: string) => void;
   onStopStreaming: () => void;
+  onResumeAgentRun: (runId: string, decision: "approved" | "rejected") => void;
   onOpenLogin: () => void;
   onOpenRegister: () => void;
   onOpenInspectorForLog: (logId: string) => void;
@@ -41,10 +43,12 @@ export function ChatPanel({
   ragEnabled,
   draft,
   isStreaming,
+  resumingRunId,
   onRagChange,
   onDraftChange,
   onSendMessage,
   onStopStreaming,
+  onResumeAgentRun,
   onOpenLogin,
   onOpenRegister,
   onOpenInspectorForLog,
@@ -176,6 +180,13 @@ export function ChatPanel({
                             <span className="aborted-tag">已停止</span>
                           )}
                           {message.role === "assistant" &&
+                            message.memories &&
+                            message.memories.length > 0 && (
+                              <span className="memory-tag">
+                                已召回 {message.memories.length} 条长期记忆
+                              </span>
+                            )}
+                          {message.role === "assistant" &&
                             message.usage &&
                             message.usage.total_tokens > 0 && (
                               <span className="usage-tag">
@@ -197,6 +208,64 @@ export function ChatPanel({
                           {message.content ||
                             (message.streaming ? "正在连接模型并生成回复…" : "")}
                         </p>
+                        {message.role === "assistant" && message.interrupt && (
+                          <div
+                            className="hitl-card"
+                            role="region"
+                            aria-label="人工审批中断"
+                          >
+                            <div className="hitl-header">
+                              <span className="hitl-badge">
+                                {message.interrupt.status === "waiting_approval"
+                                  ? "人工审批挂起 (HITL)"
+                                  : message.interrupt.status === "completed"
+                                    ? "已批准并恢复执行"
+                                    : "已拒绝执行"}
+                              </span>
+                              <code className="hitl-tool">
+                                {message.interrupt.tool_name}
+                              </code>
+                            </div>
+                            <p className="hitl-reason">
+                              {message.interrupt.reason}
+                            </p>
+                            {message.interrupt.status ===
+                              "waiting_approval" && (
+                              <div className="hitl-actions">
+                                <Button
+                                  className="primary-sm-btn"
+                                  disabled={
+                                    resumingRunId === message.interrupt.run_id
+                                  }
+                                  onClick={() =>
+                                    onResumeAgentRun(
+                                      message.interrupt!.run_id,
+                                      "approved"
+                                    )
+                                  }
+                                >
+                                  {resumingRunId === message.interrupt.run_id
+                                    ? "恢复执行中…"
+                                    : "批准执行"}
+                                </Button>
+                                <Button
+                                  className="secondary-sm-btn"
+                                  disabled={
+                                    resumingRunId === message.interrupt.run_id
+                                  }
+                                  onClick={() =>
+                                    onResumeAgentRun(
+                                      message.interrupt!.run_id,
+                                      "rejected"
+                                    )
+                                  }
+                                >
+                                  拒绝
+                                </Button>
+                              </div>
+                            )}
+                          </div>
+                        )}
                         {message.role === "assistant" &&
                           message.citations &&
                           message.citations.length > 0 && (

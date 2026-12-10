@@ -1,0 +1,332 @@
+import uuid
+from datetime import datetime, timezone
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import select, update
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import get_settings
+from app.core.deps import require_authenticated_user
+from app.core.observability import record_step, trace_payload
+from app.db.session import get_db
+from app.models import AgentRun, Conversation, Document, DocumentChunk, Message, User, UserMemory
+from app.schemas.agent import (
+    AgentResumeRequest,
+    AgentResumeResponse,
+    AgentRunListResponse,
+    AgentRunRead,
+    MemoryCreate,
+    MemoryDeleteResponse,
+    MemoryListResponse,
+    MemoryRead,
+    MemoryResponse,
+)
+from app.schemas.chat import MessageRead
+from app.schemas.document import DocumentRead
+from app.services.llm import estimate_tokens
+from app.services.rag import RAGError, chunk_text, embed_texts
+
+memories_router = APIRouter(prefix="/memories", tags=["memories"])
+agent_router = APIRouter(prefix="/agent", tags=["agent"])
+
+
+@memories_router.get("", response_model=MemoryListResponse, response_model_exclude_none=True)
+async def list_memories(
+    current_user: Annotated[User, Depends(require_authenticated_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+):
+    """List cross-thread long-term memories owned by the authenticated user."""
+    stmt = (
+        select(UserMemory)
+        .where(UserMemory.user_id == current_user.id)
+        .order_by(UserMemory.created_at.desc())
+    )
+    items = (await session.execute(stmt)).scalars().all()
+    record_step("memory.listed")
+    return {
+        "memories": [MemoryRead.model_validate(item) for item in items],
+        **trace_payload(),
+    }
+
+
+@memories_router.post(
+    "",
+    status_code=201,
+    response_model=MemoryResponse,
+    response_model_exclude_none=True,
+)
+async def create_memory(
+    payload: MemoryCreate,
+    current_user: Annotated[User, Depends(require_authenticated_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Embed and persist a cross-thread long-term user memory."""
+    trimmed = payload.content.strip()
+    if not trimmed:
+        raise HTTPException(status_code=422, detail="记忆内容不能为空。")
+
+    settings = get_settings()
+    try:
+        vectors, embedding_provider = await embed_texts([trimmed], settings)
+    except RAGError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
+
+    memory = UserMemory(
+        user_id=current_user.id,
+        category=payload.category,
+        content=trimmed,
+        embedding=vectors[0],
+        metadata_json={"embedding_provider": embedding_provider, "source": "manual"},
+    )
+    try:
+        session.add(memory)
+        await session.flush()
+        await session.commit()
+        await session.refresh(memory)
+    except (SQLAlchemyError, OSError):
+        try:
+            await session.rollback()
+        except (SQLAlchemyError, OSError):
+            pass
+        raise HTTPException(status_code=503, detail="数据库暂时不可用，请稍后重试。") from None
+
+    record_step("memory.created", statement=f"category={payload.category} provider={embedding_provider}")
+    return {
+        "memory": MemoryRead.model_validate(memory),
+        "embedding_provider": embedding_provider,
+        **trace_payload(),
+    }
+
+
+@memories_router.delete(
+    "/{memory_id}",
+    response_model=MemoryDeleteResponse,
+    response_model_exclude_none=True,
+)
+async def delete_memory(
+    memory_id: uuid.UUID,
+    current_user: Annotated[User, Depends(require_authenticated_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Delete a long-term memory owned by the authenticated user."""
+    stmt = select(UserMemory).where(
+        UserMemory.id == memory_id,
+        UserMemory.user_id == current_user.id,
+    )
+    memory = (await session.execute(stmt)).scalar_one_or_none()
+    if memory is None:
+        raise HTTPException(status_code=404, detail="长期记忆不存在或无权访问。")
+
+    try:
+        await session.delete(memory)
+        await session.commit()
+    except (SQLAlchemyError, OSError):
+        try:
+            await session.rollback()
+        except (SQLAlchemyError, OSError):
+            pass
+        raise HTTPException(status_code=503, detail="数据库暂时不可用，请稍后重试。") from None
+
+    record_step("memory.deleted")
+    return {"ok": True, "memory_id": memory_id, **trace_payload()}
+
+
+@agent_router.get("/runs", response_model=AgentRunListResponse, response_model_exclude_none=True)
+async def list_agent_runs(
+    current_user: Annotated[User, Depends(require_authenticated_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    conversation_id: uuid.UUID | None = Query(default=None),
+):
+    """List durable agent run checkpoints owned by the authenticated user."""
+    stmt = select(AgentRun).where(AgentRun.user_id == current_user.id)
+    if conversation_id is not None:
+        stmt = stmt.where(AgentRun.conversation_id == conversation_id)
+    stmt = stmt.order_by(AgentRun.created_at.desc()).limit(30)
+    runs = (await session.execute(stmt)).scalars().all()
+    record_step("agent.runs.listed")
+    return {
+        "runs": [AgentRunRead.model_validate(item) for item in runs],
+        **trace_payload(),
+    }
+
+
+@agent_router.post(
+    "/runs/{run_id}/resume",
+    response_model=AgentResumeResponse,
+    response_model_exclude_none=True,
+)
+async def resume_agent_run(
+    run_id: uuid.UUID,
+    payload: AgentResumeRequest,
+    current_user: Annotated[User, Depends(require_authenticated_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Resume a paused HITL agent checkpoint with human approval or rejection."""
+    stmt = select(AgentRun).where(
+        AgentRun.id == run_id,
+        AgentRun.user_id == current_user.id,
+    )
+    run = (await session.execute(stmt)).scalar_one_or_none()
+    if run is None:
+        raise HTTPException(status_code=404, detail="审批任务不存在或无权访问。")
+
+    if run.status != "waiting_approval":
+        raise HTTPException(
+            status_code=409,
+            detail=f"该审批任务已处理（当前状态：{run.status}），无法重复提交。",
+        )
+
+    settings = get_settings()
+    tool_name = run.pending_tool_name or ""
+    tool_args = dict(run.pending_tool_args or {})
+    if payload.edited_content is not None and payload.edited_content.strip():
+        tool_args["content"] = payload.edited_content.strip()
+
+    created_memory: MemoryRead | None = None
+    created_document: DocumentRead | None = None
+
+    if payload.decision == "rejected":
+        run.status = "rejected"
+        run.decision = "rejected"
+        run.result_summary = f"用户已拒绝执行工具 {tool_name}，未修改任何持久化数据。"
+        reply_content = f"已收到你的决定：取消执行 `{tool_name}`，未对长期记忆或知识库做任何写入。"
+    else:
+        if tool_name == "save_user_memory":
+            memory_content = str(tool_args.get("content") or "").strip()
+            category = str(tool_args.get("category") or "preference")
+            if category not in {"preference", "fact", "project", "instruction"}:
+                category = "preference"
+            if not memory_content:
+                raise HTTPException(status_code=422, detail="待写入的记忆内容为空。")
+
+            try:
+                vectors, embedding_provider = await embed_texts([memory_content], settings)
+            except RAGError as exc:
+                raise HTTPException(status_code=502, detail=str(exc)) from None
+
+            memory = UserMemory(
+                user_id=current_user.id,
+                source_conversation_id=run.conversation_id,
+                category=category,
+                content=memory_content,
+                embedding=vectors[0],
+                metadata_json={
+                    "embedding_provider": embedding_provider,
+                    "source": "agent_hitl",
+                    "run_id": str(run.id),
+                },
+            )
+            session.add(memory)
+            await session.flush()
+            created_memory = MemoryRead.model_validate(memory)
+            run.status = "completed"
+            run.decision = "approved"
+            run.pending_tool_args = tool_args
+            run.result_summary = f"已写入长期记忆：「{memory_content[:120]}」"
+            reply_content = (
+                f"已批准并从断点恢复执行：这条信息已写入你的跨会话长期记忆（`user_memories`）：\n"
+                f"「{memory_content}」\n后续新建任何对话都会自动召回它。"
+            )
+        elif tool_name == "save_knowledge_note":
+            filename = str(tool_args.get("filename") or "agent-note.md").strip()
+            note_content = str(tool_args.get("content") or "").strip()
+            chunks = chunk_text(
+                note_content,
+                chunk_size=settings.rag_chunk_size,
+                chunk_overlap=settings.rag_chunk_overlap,
+            )
+            if not chunks:
+                raise HTTPException(status_code=422, detail="待写入的知识笔记内容为空。")
+
+            try:
+                vectors, embedding_provider = await embed_texts(chunks, settings)
+            except RAGError as exc:
+                raise HTTPException(status_code=502, detail=str(exc)) from None
+
+            doc = Document(
+                user_id=current_user.id,
+                filename=filename,
+                content_type="text/markdown",
+                file_size=len(note_content.encode("utf-8")),
+                status="ready",
+            )
+            session.add(doc)
+            await session.flush()
+            for idx, (chunk_str, vec) in enumerate(zip(chunks, vectors, strict=True)):
+                session.add(
+                    DocumentChunk(
+                        document_id=doc.id,
+                        chunk_index=idx,
+                        content=chunk_str,
+                        token_count=estimate_tokens(chunk_str),
+                        embedding=vec,
+                        metadata_json={
+                            "filename": filename,
+                            "embedding_provider": embedding_provider,
+                            "run_id": str(run.id),
+                        },
+                    )
+                )
+            await session.flush()
+            created_document = DocumentRead(
+                id=doc.id,
+                filename=doc.filename,
+                content_type=doc.content_type,
+                file_size=doc.file_size,
+                status=doc.status,
+                error_message=doc.error_message,
+                chunk_count=len(chunks),
+                created_at=doc.created_at,
+                updated_at=doc.updated_at,
+            )
+            run.status = "completed"
+            run.decision = "approved"
+            run.pending_tool_args = tool_args
+            run.result_summary = f"已写入知识库文档 {filename}（{len(chunks)} 个切片）"
+            reply_content = (
+                f"已批准并从断点恢复执行：笔记已切片（{len(chunks)} 块）并写入 `pgvector` 知识库 `{filename}`。"
+            )
+        else:
+            raise HTTPException(status_code=400, detail=f"不支持的工具类型：{tool_name}")
+
+    result_message = Message(
+        conversation_id=run.conversation_id,
+        role="assistant",
+        content=reply_content,
+        metadata_json={
+            "agent_resume": {
+                "run_id": str(run.id),
+                "tool_name": tool_name,
+                "decision": payload.decision,
+                "status": run.status,
+            }
+        },
+    )
+    session.add(result_message)
+    await session.execute(
+        update(Conversation)
+        .where(Conversation.id == run.conversation_id)
+        .values(updated_at=datetime.now(timezone.utc))
+    )
+
+    try:
+        await session.commit()
+        await session.refresh(run)
+        await session.refresh(result_message)
+    except (SQLAlchemyError, OSError):
+        try:
+            await session.rollback()
+        except (SQLAlchemyError, OSError):
+            pass
+        raise HTTPException(status_code=503, detail="数据库暂时不可用，请稍后重试。") from None
+
+    record_step("agent.run.resumed", statement=f"tool={tool_name} decision={payload.decision}")
+    return {
+        "run": AgentRunRead.model_validate(run),
+        "message": MessageRead.model_validate(result_message),
+        "created_memory": created_memory,
+        "created_document": created_document,
+        **trace_payload(),
+    }
