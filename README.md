@@ -91,6 +91,23 @@ FROM users WHERE id = '响应中的用户 UUID';
 - 新增 `user_memories`（768 维 `pgvector` 跨会话长期记忆）与 `agent_runs`（持久化 Checkpoint 审批表）及迁移 `0003_persistent_agent`。
 - 提供 `GET/POST/DELETE /memories`、`GET /agent/runs` 与 `POST /agent/runs/{id}/resume`；发消息时自动跨会话召回用户长期记忆，遇到敏感写入意图（如「记住：…」「保存到知识库：…」）自动触发 `event: interrupt` 挂起并释放连接，前端对话气泡内联渲染「批准执行 / 拒绝」审批卡片，批准后从断点恢复落库。
 
+## Day 6：生产容器化、Nginx 反代（SSE 关缓冲）与并发压测
+
+- 后端生产镜像 `apps/api/Dockerfile`：两阶段 `python:3.12-slim` 构建，仅安装生产依赖（无 `-e`、无 `[dev]`），非 root 用户运行，不拷贝 `.env`；启动入口 `apps/api/entrypoint.sh` 自动执行 `alembic upgrade head` 后以 `exec uvicorn app.main:app --host 0.0.0.0 --port 8000` 启动（无 `--reload`）。
+- 前端生产镜像 `apps/web/Dockerfile`：开启 `output: "standalone"`，三阶段 `node:20-alpine` 构建，编译期注入 `NEXT_PUBLIC_API_BASE_URL=/api`（走同源反代），运行期以非 root 用户启动 `node apps/web/server.js`。
+- Nginx 反代 `infra/nginx/nginx.conf`：统一监听 `:80`，`/` 转发至 `web:3000`，`/api/` 剥离前缀转发至 `api:8000`，并针对 SSE 显式配置 `proxy_http_version 1.1`、`Connection ""`、`proxy_buffering off`、`proxy_cache off`、`gzip off` 与 `proxy_read_timeout 300s`。
+- 生产编排 `docker-compose.prod.yml`：一键编排 `postgres`、`redis`、`api`、`web`、`nginx`（默认映射宿主机 `${NGINX_PORT:-8080}:80`），强制要求通过环境变量传入 >= 32 字符的 `JWT_SECRET`：
+
+```bash
+JWT_SECRET="$(openssl rand -hex 32)" docker compose -f docker-compose.prod.yml up -d --build
+```
+
+- 异步并发与 SSE 压测脚本 `scripts/load_test.py`：并发压测 `/health/ready`（QPS + P50/P95/P99）、并发 SSE 流式对话（TTFT 与总耗时）并验证 Redis 限流 `429`：
+
+```bash
+apps/api/.venv/bin/python scripts/load_test.py --base-url http://127.0.0.1:8000
+```
+
 ## 7 天演进路线
 
 - Day 1：Monorepo 骨架 + Docker (`pgvector` / `redis`) + 前后端 `/health` 联调

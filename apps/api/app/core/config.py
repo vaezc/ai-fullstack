@@ -3,7 +3,12 @@ from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-ROOT_ENV_FILE = Path(__file__).resolve().parents[4] / ".env"
+_CONFIG_PATH = Path(__file__).resolve()
+ROOT_ENV_FILE = (
+    _CONFIG_PATH.parents[4] / ".env"
+    if len(_CONFIG_PATH.parents) > 4
+    else _CONFIG_PATH.parents[-1] / ".env"
+)
 DEFAULT_DEV_JWT_SECRET = "dev-only-change-me-in-production-32bytes"
 
 

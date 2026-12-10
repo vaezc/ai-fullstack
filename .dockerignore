@@ -1,0 +1,22 @@
+# Never bake secrets or local state into image layers
+.env
+.env.*
+!.env.example
+
+# VCS & local docs/artifacts
+.git
+.gitignore
+docs
+*.md
+
+# Python artifacts
+**/__pycache__
+**/*.pyc
+**/.venv
+**/.pytest_cache
+
+# Node / Next.js artifacts
+**/node_modules
+apps/web/.next
+apps/web/out
+apps/web/coverage

@@ -124,6 +124,8 @@ async def test_documents_ingest_pgvector_search_rag_chat_and_isolation(
         jwt_secret=base_settings.jwt_secret,
         llm_api_key="",
         llm_model="gpt-4o-mini",
+        embedding_api_base="",
+        embedding_api_key="",
     )
     monkeypatch.setattr("app.routers.documents.get_settings", lambda: local_settings)
     monkeypatch.setattr("app.routers.chat.get_settings", lambda: local_settings)
