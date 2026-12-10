@@ -99,7 +99,7 @@ export function RegisterDialog({
         setLastRequestId(result.request_id ?? null);
       }
     } catch {
-      setError("无法连接后端或读取响应，请确认 API 已启动后重试。");
+      setError("无法连接服务器，请稍后重试。");
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -114,7 +114,7 @@ export function RegisterDialog({
           <div>
             <DialogTitle className="modal-title">注册新账号</DialogTitle>
             <DialogDescription className="modal-description">
-              账号信息将写入本地 PostgreSQL，密码经 Argon2 哈希后存储。
+              创建账号以保存你的对话历史、个人知识库与偏好记忆。
             </DialogDescription>
           </div>
           <DialogClose className="icon-close-btn" aria-label="关闭注册弹窗" disabled={busy}>
@@ -160,7 +160,7 @@ export function RegisterDialog({
 
           <Field name="password" disabled={busy}>
             <FieldLabel>密码</FieldLabel>
-            <FieldDescription>8–128 个字符，请使用本地测试专用密码。</FieldDescription>
+            <FieldDescription>8–128 个字符，建议使用字母与数字组合。</FieldDescription>
             <PasswordInput required autoComplete="new-password">
               <PasswordInputControl
                 minLength={8}
@@ -168,9 +168,7 @@ export function RegisterDialog({
                 pattern="[\s\S]{8,128}"
                 placeholder="设置密码（至少 8 位）"
               />
-              <PasswordInputToggle aria-label="显示或隐藏密码">
-                {(state: { visible: boolean }) => (state.visible ? "隐藏" : "显示")}
-              </PasswordInputToggle>
+              <PasswordInputToggle aria-label="显示或隐藏密码" />
             </PasswordInput>
             <FieldError match="valueMissing">请填写密码。</FieldError>
             <FieldError match="patternMismatch">密码需要 8–128 个字符。</FieldError>

@@ -37,6 +37,7 @@ import {
 } from "@/lib/types";
 import { ChatPanel } from "./chat-panel";
 import { KnowledgePanel } from "./knowledge-panel";
+import { MemoryPanel } from "./memory-panel";
 import { Sidebar } from "./sidebar";
 
 function createInitialConversation(): Conversation {
@@ -103,6 +104,7 @@ export function WorkspaceShell() {
   const [registerOpen, setRegisterOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [devMode, setDevMode] = useState(false);
   const [requestLogs, setRequestLogs] = useState<RequestLogEntry[]>([]);
   const [selectedLogId, setSelectedLogId] = useState<string | null>(null);
   const [health, setHealth] = useState<HealthSnapshot>({
@@ -494,7 +496,7 @@ export function WorkspaceShell() {
           id: createId("msg"),
           role: "system",
           content:
-            "请先登录或注册账号，再发起真实 SSE 流式对话（后端接口受 JWT 鉴权与 Redis 限流保护）。",
+            "请先登录或注册账号，再开始对话。",
           createdAt: now,
         },
       ]);
@@ -1064,7 +1066,7 @@ export function WorkspaceShell() {
     recordAuthEvent(
       user,
       log,
-      `账号「${display}」(${user.email}) 已创建并写入 PostgreSQL。`
+      `欢迎，${display}（${user.email}）！账号已创建并自动登录。`
     );
   }
 
@@ -1104,7 +1106,7 @@ export function WorkspaceShell() {
         {
           id: createId("msg"),
           role: "system",
-          content: "已退出当前账号，登录 Cookie 已清除。",
+          content: "已退出当前账号。",
           createdAt: new Date().toISOString(),
           requestLogId: logEntry.id,
         },
@@ -1134,7 +1136,11 @@ export function WorkspaceShell() {
           className="workspace-tabs"
           value={activeView}
           onValueChange={(value) => {
-            if (value === "chat" || value === "knowledge") {
+            if (
+              value === "chat" ||
+              value === "knowledge" ||
+              value === "memory"
+            ) {
               setActiveView(value);
             }
           }}
@@ -1147,8 +1153,10 @@ export function WorkspaceShell() {
             usageSummary={usageSummary}
             usageLoading={usageLoading}
             themeValue={themeValue}
+            devMode={devMode}
             health={health}
             logCount={requestLogs.length}
+            memoryCount={memories.length}
             onCreateConversation={() => void handleCreateConversation()}
             onSelectConversation={handleSelectConversation}
             onDeleteConversation={(id) => void handleDeleteConversation(id)}
@@ -1156,6 +1164,7 @@ export function WorkspaceShell() {
             onOpenRegister={() => setRegisterOpen(true)}
             onLogout={() => void handleLogout()}
             onRefreshUsage={() => void fetchUsageSummary(true)}
+            onDevModeChange={setDevMode}
             onOpenInspector={() => openInspectorForLog()}
           />
 
@@ -1164,6 +1173,7 @@ export function WorkspaceShell() {
               conversation={activeConversation}
               currentUser={currentUser}
               ragEnabled={ragEnabled}
+              devMode={devMode}
               draft={draft}
               isStreaming={isStreaming}
               resumingRunId={resumingRunId}
@@ -1182,14 +1192,22 @@ export function WorkspaceShell() {
             <KnowledgePanel
               currentUser={currentUser}
               documents={documents}
-              memories={memories}
               loading={documentsLoading}
+              devMode={devMode}
               onBackToChat={() => setActiveView("chat")}
               onOpenLogin={() => setLoginOpen(true)}
               onOpenRegister={() => setRegisterOpen(true)}
               onUploadDocument={handleUploadDocument}
               onDeleteDocument={handleDeleteDocument}
               onSearchDocuments={handleSearchDocuments}
+            />
+
+            <MemoryPanel
+              currentUser={currentUser}
+              memories={memories}
+              onBackToChat={() => setActiveView("chat")}
+              onOpenLogin={() => setLoginOpen(true)}
+              onOpenRegister={() => setRegisterOpen(true)}
               onCreateMemory={handleCreateMemory}
               onDeleteMemory={handleDeleteMemory}
             />

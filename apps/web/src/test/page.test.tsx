@@ -315,6 +315,13 @@ async function fillRegisterForm(person: ReturnType<typeof userEvent.setup>) {
   await person.type(screen.getByLabelText("密码", { exact: true }), password);
 }
 
+async function enableDevMode(person: ReturnType<typeof userEvent.setup>) {
+  const toggle = screen.getByLabelText("开发者模式");
+  if (toggle.getAttribute("aria-checked") !== "true") {
+    await person.click(toggle);
+  }
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
   Reflect.deleteProperty(document, "modelContext");
@@ -323,17 +330,24 @@ afterEach(() => {
   document.documentElement.removeAttribute("data-color-scheme");
 });
 
-test("renders AI workspace shell instead of learning lab copy", async () => {
+test("renders clean user-facing AI workspace by default and reveals dev tools when dev mode enabled", async () => {
   setupFetch();
+  const person = userEvent.setup();
   render(<HomePage />);
 
   expect(screen.getByLabelText("输入消息")).toBeTruthy();
   expect(screen.getByRole("button", { name: "新建对话" })).toBeTruthy();
   expect(screen.getByRole("tab", { name: "对话" })).toBeTruthy();
   expect(screen.getByRole("tab", { name: "知识库" })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "记忆" })).toBeTruthy();
   expect(document.body.textContent).not.toContain("学习实验室");
   expect(document.body.textContent).not.toContain("从一次注册，看见完整链路");
+  expect(screen.queryByText("服务就绪")).toBeNull();
+  expect(screen.queryByRole("button", { name: /链路调试/ })).toBeNull();
+
+  await enableDevMode(person);
   expect(await screen.findByText("服务就绪")).toBeTruthy();
+  expect(screen.getByRole("button", { name: /链路调试/ })).toBeTruthy();
 });
 
 test("registers via dialog, logs event into chat, and inspects trace in drawer without exposing password", async () => {
@@ -346,7 +360,7 @@ test("registers via dialog, logs event into chat, and inspects trace in drawer w
   await person.click(screen.getByRole("button", { name: "创建账号" }));
 
   expect(
-    await screen.findByText(/账号「学习者」\(learner@example\.com\) 已创建并写入 PostgreSQL/)
+    await screen.findByText(/欢迎，学习者（learner@example\.com）！账号已创建并自动登录。/)
   ).toBeTruthy();
 
   const request = fetcher.mock.calls.find(([url]) =>
@@ -360,6 +374,8 @@ test("registers via dialog, logs event into chat, and inspects trace in drawer w
     password,
   });
 
+  expect(screen.queryByRole("button", { name: "查看请求链路" })).toBeNull();
+  await enableDevMode(person);
   await person.click(screen.getByRole("button", { name: "查看请求链路" }));
   expect(await screen.findByText("request-from-server")).toBeTruthy();
   expect(screen.getByText("INSERT INTO users (...) VALUES (...)")).toBeTruthy();
@@ -382,7 +398,7 @@ test("keeps dialog open and shows duplicate-email alert with request_id on 409",
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).toContain("这个邮箱已经注册");
   expect(alert.textContent).toContain("duplicate-request");
-  expect(screen.queryByText(/已创建并写入 PostgreSQL/)).toBeNull();
+  expect(screen.queryByText(/账号已创建并自动登录/)).toBeNull();
 });
 
 test("required registration fields validate before making POST /users request", async () => {
@@ -409,15 +425,19 @@ test("prompts guest to log in on chat submission, supports new conversation and 
   await person.click(screen.getByRole("button", { name: "发送" }));
 
   expect(
-    await screen.findByText(/请先登录或注册账号，再发起真实 SSE 流式对话/)
+    await screen.findByText(/请先登录或注册账号，再开始对话/)
   ).toBeTruthy();
 
   await person.click(screen.getByRole("button", { name: "新建对话" }));
   expect(await screen.findByText("你好，今天想处理什么？")).toBeTruthy();
 
   await person.click(screen.getByRole("tab", { name: "知识库" }));
-  expect(await screen.findByText("知识库文档")).toBeTruthy();
-  expect(screen.getByText("文档索引已就绪")).toBeTruthy();
+  expect(await screen.findByText("我的知识库")).toBeTruthy();
+  expect(screen.getByText("沉淀你的专属资料")).toBeTruthy();
+
+  await person.click(screen.getByRole("tab", { name: "记忆" }));
+  expect(await screen.findByText("个人记忆")).toBeTruthy();
+  expect(screen.getByText("让 AI 记住你的偏好与习惯")).toBeTruthy();
 });
 
 test("UI SDK agent discovers controls and renders when native WebMCP returns void", async () => {
@@ -463,7 +483,7 @@ test("UI SDK agent discovers controls and renders when native WebMCP returns voi
     expect(result.ok, result.error?.message).toBe(true);
   });
   expect(
-    await screen.findByText(/账号「学习者」\(learner@example\.com\) 已创建并写入 PostgreSQL/)
+    await screen.findByText(/欢迎，学习者（learner@example\.com）！账号已创建并自动登录。/)
   ).toBeTruthy();
 });
 
@@ -517,6 +537,9 @@ test("logs in via dialog, loads token usage without exposing secrets, and logs o
   await person.click(within(dialog).getByRole("button", { name: "登录" }));
 
   expect(await screen.findByText(/已登录「学习者」/)).toBeTruthy();
+  expect(screen.queryByText("480 tokens · 3 次")).toBeNull();
+
+  await enableDevMode(person);
   expect(await screen.findByText("480 tokens · 3 次")).toBeTruthy();
 
   await person.click(screen.getByRole("button", { name: "查看请求链路" }));
@@ -526,7 +549,7 @@ test("logs in via dialog, loads token usage without exposing secrets, and logs o
 
   await person.click(screen.getByRole("button", { name: "关闭调试抽屉" }));
   await person.click(screen.getByRole("button", { name: "退出" }));
-  expect(await screen.findByText("已退出当前账号，登录 Cookie 已清除。")).toBeTruthy();
+  expect(await screen.findByText("已退出当前账号。")).toBeTruthy();
   expect(screen.getByText("未登录访客")).toBeTruthy();
 
   const logoutCall = fetcher.mock.calls.find(([url]) =>
@@ -584,10 +607,12 @@ test("restores authenticated session and usage summary from GET /auth/me on moun
       },
     },
   });
+  const person = userEvent.setup();
   render(<HomePage />);
 
+  expect((await screen.findAllByText("学习者")).length).toBeGreaterThan(0);
+  await enableDevMode(person);
   expect(await screen.findByText("200 tokens · 2 次")).toBeTruthy();
-  expect(screen.getAllByText("学习者").length).toBeGreaterThan(0);
 });
 
 test("streams SSE assistant reply for authenticated user, logs trace, and deletes conversation", async () => {
@@ -613,6 +638,8 @@ test("streams SSE assistant reply for authenticated user, logs trace, and delete
   const person = userEvent.setup();
   render(<HomePage />);
 
+  expect((await screen.findAllByText("学习者")).length).toBeGreaterThan(0);
+  await enableDevMode(person);
   expect(await screen.findByText("48 tokens · 1 次")).toBeTruthy();
 
   const composer = screen.getByLabelText("输入消息");
@@ -669,13 +696,17 @@ test("ingests knowledge document, runs pgvector recall search, and renders RAG c
     screen.getByLabelText("文档正文"),
     "pgvector 使用 HNSW 余弦索引加速 1536 维检索。"
   );
-  await person.click(screen.getByRole("button", { name: "切片并入库" }));
+  await person.click(screen.getByRole("button", { name: "添加到知识库" }));
 
   expect(
-    await screen.findByText("「pgvector-guide.md」已分块并写入 pgvector 向量索引。")
+    await screen.findByText(
+      "「pgvector-guide.md」已添加到知识库，现在可以在对话中直接提问。"
+    )
   ).toBeTruthy();
   expect(screen.getByText("pgvector-guide.md")).toBeTruthy();
+  expect(screen.queryByLabelText("向量检索问题")).toBeNull();
 
+  await enableDevMode(person);
   await person.type(screen.getByLabelText("向量检索问题"), "pgvector HNSW");
   await person.click(screen.getByRole("button", { name: "测试召回" }));
   expect(await screen.findByText("相似度 87%")).toBeTruthy();
@@ -716,15 +747,16 @@ test("handles HITL interrupt in chat, approves resume, and syncs cross-thread me
   );
   await person.click(screen.getByRole("button", { name: "发送" }));
 
-  expect(await screen.findByText("人工审批挂起 (HITL)")).toBeTruthy();
-  await person.click(screen.getByRole("button", { name: "批准执行" }));
+  expect(await screen.findByText("确认保存这条个人记忆？")).toBeTruthy();
+  expect(screen.queryByText("save_user_memory")).toBeNull();
+  await person.click(screen.getByRole("button", { name: "确认保存" }));
 
   expect(
     await screen.findByText(
       "已批准并从断点恢复执行：这条信息已写入你的跨会话长期记忆。"
     )
   ).toBeTruthy();
-  expect(screen.getByText("已批准并恢复执行")).toBeTruthy();
+  expect(screen.getByText("已保存为个人记忆")).toBeTruthy();
 
   expect(
     fetcher.mock.calls.some(
@@ -734,6 +766,6 @@ test("handles HITL interrupt in chat, approves resume, and syncs cross-thread me
     )
   ).toBe(true);
 
-  await person.click(screen.getByRole("tab", { name: "知识库" }));
+  await person.click(screen.getByRole("tab", { name: /记忆/ }));
   expect(await screen.findByText("优先用 TypeScript 示例")).toBeTruthy();
 });

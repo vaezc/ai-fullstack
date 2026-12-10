@@ -12,18 +12,19 @@ import {
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { TabsPanel } from "@ui-sdk/react/tabs";
 import { Textarea } from "@ui-sdk/react/textarea";
-import type { Conversation, PublicUser } from "@/lib/types";
+import type { AgentInterrupt, Conversation, PublicUser } from "@/lib/types";
 
 const SUGGESTED_PROMPTS = [
-  "总结这个全栈项目的边界和核心模块分工",
-  "解释 SQLAlchemy 异步 Session 与连接池配置",
-  "设计一份适合技术文档的 RAG 分块策略",
+  "帮我整理一份结构清晰的周报框架，突出关键进展与下周计划",
+  "结合我上传的知识库文档，总结其中的核心规则和注意事项",
+  "用先给结论再给理由的方式，帮我梳理一个技术方案的取舍",
 ];
 
 type ChatPanelProps = {
   conversation: Conversation | undefined;
   currentUser: PublicUser | null;
   ragEnabled: boolean;
+  devMode: boolean;
   draft: string;
   isStreaming: boolean;
   resumingRunId: string | null;
@@ -37,10 +38,44 @@ type ChatPanelProps = {
   onOpenInspectorForLog: (logId: string) => void;
 };
 
+function getInterruptTitle(interrupt: AgentInterrupt, devMode: boolean): string {
+  if (devMode) {
+    if (interrupt.status === "waiting_approval") return "人工审批挂起 (HITL)";
+    if (interrupt.status === "completed") return "已批准并恢复执行";
+    return "已拒绝执行";
+  }
+
+  if (interrupt.status === "completed") {
+    return interrupt.tool_name === "save_knowledge_note"
+      ? "已保存到知识库"
+      : "已保存为个人记忆";
+  }
+  if (interrupt.status === "rejected") {
+    return "已取消保存";
+  }
+  return interrupt.tool_name === "save_knowledge_note"
+    ? "确认保存到知识库？"
+    : "确认保存这条个人记忆？";
+}
+
+function getInterruptDescription(
+  interrupt: AgentInterrupt,
+  devMode: boolean
+): string {
+  if (devMode) {
+    return interrupt.reason;
+  }
+  if (interrupt.tool_name === "save_knowledge_note") {
+    return "保存后可在后续对话中通过知识库检索引用。";
+  }
+  return "保存后，AI 会在之后的新对话中记住你的这条偏好或背景。";
+}
+
 export function ChatPanel({
   conversation,
   currentUser,
   ragEnabled,
+  devMode,
   draft,
   isStreaming,
   resumingRunId,
@@ -77,9 +112,11 @@ export function ChatPanel({
       <header className="stage-header">
         <div className="stage-title-group">
           <h1>{conversation?.title ?? "新对话"}</h1>
-          <span className="model-chip">
-            {conversation?.model ?? "gpt-4o-mini"}
-          </span>
+          {devMode && (
+            <span className="model-chip">
+              {conversation?.model ?? "gpt-4o-mini"}
+            </span>
+          )}
         </div>
         <div className="stage-actions">
           <label className="rag-switch">
@@ -100,7 +137,7 @@ export function ChatPanel({
               <Button className="secondary-sm-btn" onClick={onOpenLogin}>
                 登录
               </Button>
-              <Button className="secondary-sm-btn" onClick={onOpenRegister}>
+              <Button className="primary-sm-btn" onClick={onOpenRegister}>
                 注册账号
               </Button>
             </>
@@ -116,8 +153,7 @@ export function ChatPanel({
                 <div className="chat-empty-badge">AI Workspace</div>
                 <h2>你好，今天想处理什么？</h2>
                 <p>
-                  这是一个基于 Next.js + FastAPI + pgvector 构建的全栈 AI
-                  工作台。你可以直接发起提问，或在侧边栏登录与查看真实鉴权、限流和数据库链路。
+                  结合你的个人知识库与长期偏好，随时发起提问、整理文档或沉淀常用信息。
                 </p>
                 <div className="prompt-grid" role="group" aria-label="快捷提问">
                   {SUGGESTED_PROMPTS.map((prompt) => (
@@ -144,7 +180,7 @@ export function ChatPanel({
                         <span className="system-event-text">
                           {message.content}
                         </span>
-                        {message.requestLogId && (
+                        {devMode && message.requestLogId && (
                           <Button
                             className="inline-link-btn"
                             onClick={() =>
@@ -163,71 +199,78 @@ export function ChatPanel({
                               ? currentUser?.display_name || "你"
                               : "AI 助手"}
                           </span>
-                          {message.role === "assistant" &&
-                            message.provider === "mock" && (
-                              <span className="provider-tag">模拟流</span>
-                            )}
-                          {message.role === "assistant" &&
-                            typeof message.ragEnabled === "boolean" && (
-                              <span className="rag-tag">
-                                {message.ragEnabled ? "RAG 已启用" : "纯模型"}
-                              </span>
-                            )}
                           {message.role === "assistant" && message.streaming && (
                             <span className="streaming-tag">生成中…</span>
                           )}
                           {message.role === "assistant" && message.aborted && (
                             <span className="aborted-tag">已停止</span>
                           )}
-                          {message.role === "assistant" &&
+                          {devMode &&
+                            message.role === "assistant" &&
+                            message.provider === "mock" && (
+                              <span className="provider-tag">模拟流</span>
+                            )}
+                          {devMode &&
+                            message.role === "assistant" &&
+                            typeof message.ragEnabled === "boolean" && (
+                              <span className="rag-tag">
+                                {message.ragEnabled ? "RAG 已启用" : "纯模型"}
+                              </span>
+                            )}
+                          {devMode &&
+                            message.role === "assistant" &&
                             message.memories &&
                             message.memories.length > 0 && (
                               <span className="memory-tag">
                                 已召回 {message.memories.length} 条长期记忆
                               </span>
                             )}
-                          {message.role === "assistant" &&
+                          {devMode &&
+                            message.role === "assistant" &&
                             message.usage &&
                             message.usage.total_tokens > 0 && (
                               <span className="usage-tag">
                                 {message.usage.total_tokens} tokens
                               </span>
                             )}
-                          {message.role === "assistant" && message.requestLogId && (
-                            <Button
-                              className="inline-link-btn"
-                              onClick={() =>
-                                onOpenInspectorForLog(message.requestLogId!)
-                              }
-                            >
-                              查看请求链路
-                            </Button>
-                          )}
+                          {devMode &&
+                            message.role === "assistant" &&
+                            message.requestLogId && (
+                              <Button
+                                className="inline-link-btn"
+                                onClick={() =>
+                                  onOpenInspectorForLog(message.requestLogId!)
+                                }
+                              >
+                                查看请求链路
+                              </Button>
+                            )}
                         </header>
                         <p>
                           {message.content ||
-                            (message.streaming ? "正在连接模型并生成回复…" : "")}
+                            (message.streaming ? "正在思考并生成回复…" : "")}
                         </p>
                         {message.role === "assistant" && message.interrupt && (
                           <div
                             className="hitl-card"
                             role="region"
-                            aria-label="人工审批中断"
+                            aria-label="操作确认"
                           >
                             <div className="hitl-header">
                               <span className="hitl-badge">
-                                {message.interrupt.status === "waiting_approval"
-                                  ? "人工审批挂起 (HITL)"
-                                  : message.interrupt.status === "completed"
-                                    ? "已批准并恢复执行"
-                                    : "已拒绝执行"}
+                                {getInterruptTitle(message.interrupt, devMode)}
                               </span>
-                              <code className="hitl-tool">
-                                {message.interrupt.tool_name}
-                              </code>
+                              {devMode && (
+                                <code className="hitl-tool">
+                                  {message.interrupt.tool_name}
+                                </code>
+                              )}
                             </div>
                             <p className="hitl-reason">
-                              {message.interrupt.reason}
+                              {getInterruptDescription(
+                                message.interrupt,
+                                devMode
+                              )}
                             </p>
                             {message.interrupt.status ===
                               "waiting_approval" && (
@@ -245,8 +288,10 @@ export function ChatPanel({
                                   }
                                 >
                                   {resumingRunId === message.interrupt.run_id
-                                    ? "恢复执行中…"
-                                    : "批准执行"}
+                                    ? "处理中…"
+                                    : devMode
+                                      ? "批准执行"
+                                      : "确认保存"}
                                 </Button>
                                 <Button
                                   className="secondary-sm-btn"
@@ -260,15 +305,24 @@ export function ChatPanel({
                                     )
                                   }
                                 >
-                                  拒绝
+                                  {devMode ? "拒绝" : "暂不保存"}
                                 </Button>
                               </div>
                             )}
                           </div>
                         )}
+                        {!devMode &&
+                          message.role === "assistant" &&
+                          message.memories &&
+                          message.memories.length > 0 && (
+                            <div className="message-subtle-note">
+                              已结合你的个人记忆回答
+                            </div>
+                          )}
                         {message.role === "assistant" &&
                           message.citations &&
-                          message.citations.length > 0 && (
+                          message.citations.length > 0 &&
+                          (devMode ? (
                             <div
                               className="citations-box"
                               aria-label="知识库参考来源"
@@ -292,7 +346,29 @@ export function ChatPanel({
                                 ))}
                               </ul>
                             </div>
-                          )}
+                          ) : (
+                            <details
+                              className="citations-details"
+                              aria-label="知识库参考来源"
+                            >
+                              <summary className="citations-summary">
+                                参考了 {message.citations.length} 处知识库内容
+                              </summary>
+                              <ul className="citations-list">
+                                {message.citations.map((cite, index) => (
+                                  <li
+                                    key={`${cite.chunk_id}-${index}`}
+                                    className="citation-item"
+                                  >
+                                    <strong>
+                                      [{index + 1}] {cite.filename}
+                                    </strong>
+                                    <span>{cite.preview}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </details>
+                          ))}
                       </article>
                     )}
                   </li>
@@ -323,12 +399,12 @@ export function ChatPanel({
           <div className="composer-toolbar">
             <span className="composer-hint">
               {isStreaming
-                ? "SSE 流式生成中，可随时停止"
+                ? "正在生成回复，可随时停止"
                 : !currentUser
-                  ? "登录后开启真实 SSE 流式对话与历史持久化"
+                  ? "登录后可保存历史会话并使用个人知识库"
                   : ragEnabled
-                    ? "将优先检索 pgvector 知识库片段"
-                    : "未启用知识库检索"}
+                    ? "已开启知识库检索，将优先结合你的文档回答"
+                    : "直接对话模式"}
             </span>
             {isStreaming ? (
               <Button

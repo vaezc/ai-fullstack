@@ -136,6 +136,8 @@
 }
 
 .log-pill {
+  height: auto;
+  min-height: 26px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -145,6 +147,7 @@
   background: var(--surface-elevated);
   color: var(--ui-foreground);
   font-size: 11px;
+  white-space: normal;
 }
 
 .log-pill.is-active {
