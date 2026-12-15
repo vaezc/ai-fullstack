@@ -18,9 +18,14 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
+.data/
 *.egg-info/
 
 # OS / IDE
 .DS_Store
 .idea/
 .vscode/
+
+# Local AI / Agent tool configs
+.gemini/
+.impeccable/
