@@ -1,0 +1,21 @@
+
+> @ai-fullstack/web@0.1.0 test
+> vitest run
+
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.2 [39m[90m/tmp/ai-fullstack-review-20261210-oij6eoa0/apps/web[39m
+
+ [32m✓[39m src/test/page.test.tsx [2m([22m[2m13 tests[22m[2m)[22m[33m 4053[2mms[22m[39m
+   [33m[2m✓[22m[39m renders AI workspace shell instead of learning lab copy[33m 320[2mms[22m[39m
+   [33m[2m✓[22m[39m registers via dialog, logs event into chat, and inspects trace in drawer without exposing password[33m 488[2mms[22m[39m
+   [33m[2m✓[22m[39m keeps dialog open and shows duplicate-email alert with request_id on 409[33m 320[2mms[22m[39m
+   [33m[2m✓[22m[39m prompts guest to log in on chat submission, supports new conversation and knowledge tab[33m 305[2mms[22m[39m
+   [33m[2m✓[22m[39m UI SDK agent discovers controls and renders when native WebMCP returns void[33m 512[2mms[22m[39m
+   [33m[2m✓[22m[39m logs in via dialog, loads token usage without exposing secrets, and logs out[33m 442[2mms[22m[39m
+   [33m[2m✓[22m[39m ingests knowledge document, runs pgvector recall search, and renders RAG citations in chat[33m 634[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m1 passed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[32m13 passed[39m[22m[90m (13)[39m
+[2m   Start at [22m 15:56:21
+[2m   Duration [22m 5.03s[2m (tests 82%, environment 9%, import 4%, transform 4%, setup 1%)[22m
+

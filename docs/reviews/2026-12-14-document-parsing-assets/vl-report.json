@@ -1,0 +1,42 @@
+{
+  "backend": "vl",
+  "fixture_origin": "synthetic Chinese documents",
+  "versions": {
+    "paddleocr": "3.8.0",
+    "paddlepaddle": "3.3.1",
+    "paddlex": "3.8.0"
+  },
+  "results": [
+    {
+      "file": "scan.pdf",
+      "seconds": 268.33,
+      "page_count": 2,
+      "blocks": 6,
+      "has_wuhan": true,
+      "has_350": false,
+      "has_table": false,
+      "has_350_after_whitespace_normalization": true
+    },
+    {
+      "file": "table.pdf",
+      "seconds": 52.14,
+      "page_count": 1,
+      "blocks": 3,
+      "has_wuhan": true,
+      "has_350": true,
+      "has_table": true,
+      "has_350_after_whitespace_normalization": true
+    },
+    {
+      "file": "screenshot.png",
+      "seconds": 84.94,
+      "page_count": 1,
+      "blocks": 3,
+      "has_wuhan": true,
+      "has_350": true,
+      "has_table": false,
+      "has_350_after_whitespace_normalization": true
+    }
+  ],
+  "timing_note": "CPU wall time; first file includes model initialization and possibly downloads"
+}

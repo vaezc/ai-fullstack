@@ -1,0 +1,47 @@
+{
+  "date": "2026-12-10",
+  "browser": "Chrome via DevTools; isolated context independent-review-20261210",
+  "hitl": {
+    "runId": "4b16dfaa-d44c-4d40-9120-f8d6f032f7b8",
+    "serverStatusAfterRejection": "rejected",
+    "cardAfterReload": "waiting_approval",
+    "buttonsReappeared": true
+  },
+  "identity": {
+    "account": "audit-b-20261210@example.com",
+    "previousAccount": "audit-a-20261210@example.com",
+    "draftStillVisible": "AUDIT_A_PRIVATE_DRAFT：仅属于审查账号 A 的临时文档草稿。a",
+    "serverDocuments": 0
+  },
+  "deleteActive": {
+    "deletedConversation": "7e8d464d-145a-4527-bd97-091caf0c32e1",
+    "remainingConversation": "d91810c1-a9b2-4d1b-9d1d-632879a01abb",
+    "deleteStatus": 200,
+    "visibleReply": false,
+    "serverMessageCount": 2,
+    "serverReplyPresent": true,
+    "reselectRestores": true
+  },
+  "mobile": {
+    "viewport": 390,
+    "documentWidth": 390,
+    "historyListHidden": true,
+    "alternativeHistoryControlFound": false
+  },
+  "historyScroll": {
+    "messages": 22,
+    "scrollTop": 0,
+    "scrollHeight": 3117,
+    "clientHeight": 792,
+    "gapToBottom": 2325,
+    "lastMessageBelowViewport": true
+  },
+  "cleanup": {
+    "browserAccountsDeleted": 2,
+    "remainingAuditUsers": 0
+  },
+  "limits": [
+    "Duplicate approval-card click and an unproven-focus Space key were rejected by automatic approval review; neither was bypassed.",
+    "No real LLM completion or external paid embedding request was made."
+  ]
+}

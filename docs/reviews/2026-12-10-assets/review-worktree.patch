@@ -1,0 +1,928 @@
+diff --git a/apps/api/app/routers/chat.py b/apps/api/app/routers/chat.py
+index 8bd828c..cb2596b 100644
+--- a/apps/api/app/routers/chat.py
++++ b/apps/api/app/routers/chat.py
+@@ -28,8 +28,10 @@ from app.schemas.chat import (
+     MessageRead,
+ )
+ from app.services.agent import (
++    HITL_TOOLS_SCHEMA,
+     ToolProposal,
+     build_memory_context,
++    build_tool_proposal_from_calls,
+     detect_hitl_tool_proposal,
+     search_user_memories,
+ )
+@@ -331,6 +333,58 @@ async def _assemble_prompt_context(
+     return prompt_messages, citations, memories_payload
+ 
+ 
++async def _persist_hitl_interrupt(
++    *,
++    tool_proposal: ToolProposal,
++    user_id: uuid.UUID,
++    conversation_id: uuid.UUID,
++    user_message_id: uuid.UUID,
++    user_prompt: str,
++    effective_model: str,
++    provider: str,
++    rag_enabled: bool,
++) -> tuple[dict[str, Any], str]:
++    """Persist an AgentRun checkpoint & interrupt message in a short standalone DB transaction."""
++    async with async_session_factory() as interrupt_session:
++        agent_run = AgentRun(
++            user_id=user_id,
++            conversation_id=conversation_id,
++            status="waiting_approval",
++            pending_tool_name=tool_proposal.tool_name,
++            pending_tool_args=tool_proposal.tool_args,
++            checkpoint_json={
++                "user_message_id": str(user_message_id),
++                "user_prompt": user_prompt,
++                "model": effective_model,
++                "rag_enabled": rag_enabled,
++            },
++        )
++        interrupt_session.add(agent_run)
++        await interrupt_session.flush()
++
++        interrupt_payload = {
++            "run_id": str(agent_run.id),
++            "status": "waiting_approval",
++            "tool_name": tool_proposal.tool_name,
++            "tool_args": tool_proposal.tool_args,
++            "reason": tool_proposal.reason,
++        }
++        interrupt_msg = Message(
++            conversation_id=conversation_id,
++            role="assistant",
++            content=tool_proposal.summary_text,
++            metadata_json={
++                "model": effective_model,
++                "provider": provider,
++                "interrupt": interrupt_payload,
++            },
++        )
++        interrupt_session.add(interrupt_msg)
++        await interrupt_session.flush()
++        await interrupt_session.commit()
++        return interrupt_payload, str(interrupt_msg.id)
++
++
+ async def _stream_and_persist_reply(
+     *,
+     request: Request,
+@@ -339,6 +393,7 @@ async def _stream_and_persist_reply(
+     conversation_id: uuid.UUID,
+     conversation_title: str,
+     user_message_id: uuid.UUID,
++    user_prompt: str,
+     effective_model: str,
+     provider: str,
+     rag_enabled: bool,
+@@ -353,6 +408,7 @@ async def _stream_and_persist_reply(
+     chunk_count = 0
+     final_model = effective_model
+     final_usage: LLMUsage | None = None
++    semantic_proposal: ToolProposal | None = None
+     was_aborted = False
+     stream_error: str | None = None
+ 
+@@ -378,6 +434,7 @@ async def _stream_and_persist_reply(
+             settings=settings,
+             rag_enabled=rag_enabled,
+             citations=citations,
++            tools=HITL_TOOLS_SCHEMA,
+         ):
+             if await request.is_disconnected():
+                 was_aborted = True
+@@ -391,6 +448,10 @@ async def _stream_and_persist_reply(
+                 yield _format_sse("delta", {"content": chunk.delta})
+             if chunk.usage is not None:
+                 final_usage = chunk.usage
++            if chunk.tool_calls and semantic_proposal is None:
++                semantic_proposal = build_tool_proposal_from_calls(
++                    [(call.name, call.arguments) for call in chunk.tool_calls]
++                )
+     except asyncio.CancelledError:
+         was_aborted = True
+         raise
+@@ -400,7 +461,7 @@ async def _stream_and_persist_reply(
+     finally:
+         full_content = "".join(parts).strip()
+         assistant_message_id: uuid.UUID | None = None
+-        if full_content:
++        if full_content and semantic_proposal is None:
+             if final_usage is None:
+                 prompt_tokens = estimate_messages_tokens(prompt_messages)
+                 completion_tokens = estimate_tokens(full_content)
+@@ -427,6 +488,52 @@ async def _stream_and_persist_reply(
+             except Exception:
+                 assistant_message_id = None
+ 
++    if not was_aborted and stream_error is None and semantic_proposal is not None:
++        interrupt_payload, interrupt_msg_id = await _persist_hitl_interrupt(
++            tool_proposal=semantic_proposal,
++            user_id=user_id,
++            conversation_id=conversation_id,
++            user_message_id=user_message_id,
++            user_prompt=user_prompt,
++            effective_model=final_model,
++            provider=provider,
++            rag_enabled=rag_enabled,
++        )
++        yield _format_sse(
++            "interrupt",
++            {
++                **interrupt_payload,
++                "message_id": interrupt_msg_id,
++                "summary": semantic_proposal.summary_text,
++                "request_id": request_id,
++            },
++        )
++        usage_payload = (
++            {
++                "prompt_tokens": final_usage.prompt_tokens,
++                "completion_tokens": final_usage.completion_tokens,
++                "total_tokens": final_usage.total_tokens,
++            }
++            if final_usage is not None
++            else {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
++        )
++        yield _format_sse(
++            "done",
++            {
++                "message_id": interrupt_msg_id,
++                "conversation_id": str(conversation_id),
++                "conversation_title": conversation_title,
++                "model": final_model,
++                "provider": provider,
++                "interrupted": True,
++                "usage": usage_payload,
++                "chunk_count": chunk_count,
++                "duration_ms": round((time.perf_counter() - started) * 1000, 1),
++                "request_id": request_id,
++            },
++        )
++        return
++
+     if not was_aborted and stream_error is None:
+         usage_payload = (
+             {
+@@ -665,6 +772,7 @@ async def stream_message(
+             conversation_id=conversation_id,
+             conversation_title=conversation_title,
+             user_message_id=user_message_id,
++            user_prompt=trimmed,
+             effective_model=effective_model,
+             provider=provider,
+             rag_enabled=payload.rag_enabled,
+diff --git a/apps/api/app/services/agent.py b/apps/api/app/services/agent.py
+index f76706a..529e33a 100644
+--- a/apps/api/app/services/agent.py
++++ b/apps/api/app/services/agent.py
+@@ -1,3 +1,4 @@
++import json
+ import re
+ import uuid
+ from dataclasses import dataclass
+@@ -28,15 +29,140 @@ class ToolProposal:
+ 
+ 
+ _MEMORY_PATTERNS = [
+-    re.compile(r"^(?:请|帮我|以后请|以后)?(?:记住|记一下|保存记忆)[:：,\s]*(.+)$", re.IGNORECASE | re.DOTALL),
++    re.compile(
++        r"^(?:(?:请|麻烦|可以|能不能|以后|帮我)\s*)*"
++        r"(?:(?:记住|记一下|记下来)(?:到?(?:我的)?(?:长期)?记忆(?:里|中)?)?|"
++        r"(?:保存|写入|存入)到?(?:我的)?(?:长期)?记忆(?:里|中)?)"
++        r"[:：,\s]*(.+)$",
++        re.IGNORECASE | re.DOTALL,
++    ),
+     re.compile(r"^(?:please\s+)?remember(?:\s+that)?[:：\s]+(.+)$", re.IGNORECASE | re.DOTALL),
+ ]
+ 
+ _NOTE_PATTERNS = [
+-    re.compile(r"^(?:请|帮我)?(?:保存到知识库|写入知识库|存入知识库)[:：,\s]*(.+)$", re.IGNORECASE | re.DOTALL),
++    re.compile(
++        r"^(?:(?:请|麻烦|可以|能不能|帮我)\s*)*"
++        r"(?:保存到知识库|写入知识库|存入知识库)[:：,\s]*(.+)$",
++        re.IGNORECASE | re.DOTALL,
++    ),
+ ]
+ 
+ 
++HITL_TOOLS_SCHEMA: list[dict[str, Any]] = [
++    {
++        "type": "function",
++        "function": {
++            "name": "save_user_memory",
++            "description": (
++                "当用户在自然对话中明确透露跨会话长期有效的个人身份、称呼、职业背景、"
++                "长期回答风格或技术栈偏好时调用，用于发起人工审批后写入长期记忆。"
++                "普通问答、一次性任务或已在长期记忆中存在的内容不要调用。"
++            ),
++            "parameters": {
++                "type": "object",
++                "properties": {
++                    "category": {
++                        "type": "string",
++                        "enum": ["preference", "profile", "fact"],
++                        "description": "记忆分类：preference（回答偏好）、profile（身份/技术栈背景）、fact（长期事实）。",
++                    },
++                    "content": {
++                        "type": "string",
++                        "description": "提炼后的简洁中文长期记忆内容（不超过 200 字）。",
++                    },
++                },
++                "required": ["content"],
++            },
++        },
++    },
++    {
++        "type": "function",
++        "function": {
++            "name": "save_knowledge_note",
++            "description": (
++                "仅当用户明确希望把某段笔记、规范或总结沉淀保存到个人知识库时调用。"
++                "普通聊天不要调用。"
++            ),
++            "parameters": {
++                "type": "object",
++                "properties": {
++                    "filename": {
++                        "type": "string",
++                        "description": "建议的 Markdown 文件名，例如 architecture-note.md。",
++                    },
++                    "content": {
++                        "type": "string",
++                        "description": "要存入知识库的完整 Markdown 文本内容。",
++                    },
++                },
++                "required": ["content"],
++            },
++        },
++    },
++]
++
++
++def build_tool_proposal_from_call(tool_name: str, raw_arguments: str) -> ToolProposal | None:
++    """Validate an LLM function-calling payload and convert it into a HITL ToolProposal."""
++    try:
++        parsed = json.loads(raw_arguments) if raw_arguments.strip() else {}
++    except json.JSONDecodeError:
++        return None
++    if not isinstance(parsed, dict):
++        return None
++
++    if tool_name == "save_user_memory":
++        content = str(parsed.get("content") or "").strip()
++        if not content:
++            return None
++        category = str(parsed.get("category") or "preference").strip()
++        if category not in {"preference", "profile", "fact"}:
++            category = "preference"
++        return ToolProposal(
++            tool_name="save_user_memory",
++            tool_args={"category": category, "content": content[:500]},
++            reason="模型语义识别到长期有效偏好/背景，写入跨会话长期记忆（user_memories）需经你审批。",
++            summary_text=f"模型建议将以下内容写入你的长期记忆：「{content[:120]}」",
++        )
++
++    if tool_name == "save_knowledge_note":
++        content = str(parsed.get("content") or "").strip()
++        if not content:
++            return None
++        filename = str(parsed.get("filename") or "agent-note.md").strip()[:120] or "agent-note.md"
++        return ToolProposal(
++            tool_name="save_knowledge_note",
++            tool_args={"filename": filename, "content": content[:4000]},
++            reason="模型建议将内容切片并写入 pgvector 知识库（documents），持久化前需经你审批。",
++            summary_text=f"模型建议将以下笔记写入知识库（{filename}）：「{content[:120]}」",
++        )
++
++    return None
++
++
++def build_tool_proposal_from_calls(calls: list[tuple[str, str]]) -> ToolProposal | None:
++    """Convert one or more LLM tool_calls into a single HITL ToolProposal (merging parallel memory writes)."""
++    proposals = [
++        prop
++        for name, raw_args in calls
++        if (prop := build_tool_proposal_from_call(name, raw_args)) is not None
++    ]
++    if not proposals:
++        return None
++
++    memory_proposals = [p for p in proposals if p.tool_name == "save_user_memory"]
++    if len(memory_proposals) > 1:
++        merged_content = "；".join(p.tool_args["content"] for p in memory_proposals)[:500]
++        return ToolProposal(
++            tool_name="save_user_memory",
++            tool_args={"category": memory_proposals[0].tool_args["category"], "content": merged_content},
++            reason="模型语义识别到长期有效偏好/背景，写入跨会话长期记忆（user_memories）需经你审批。",
++            summary_text=f"模型建议将以下内容写入你的长期记忆：「{merged_content[:120]}」",
++        )
++
++    return proposals[0]
++
++
+ def detect_hitl_tool_proposal(user_text: str) -> ToolProposal | None:
+     """Detect sensitive write-tool intents that require Human-in-the-Loop approval."""
+     trimmed = user_text.strip()
+diff --git a/apps/api/app/services/llm.py b/apps/api/app/services/llm.py
+index 1edaf30..b8f9130 100644
+--- a/apps/api/app/services/llm.py
++++ b/apps/api/app/services/llm.py
+@@ -2,7 +2,7 @@ import asyncio
+ import json
+ from collections.abc import AsyncIterator
+ from dataclasses import dataclass
+-from typing import Literal
++from typing import Any, Literal
+ from urllib.parse import urlparse
+ 
+ import httpx
+@@ -19,12 +19,19 @@ class LLMUsage:
+     total_tokens: int
+ 
+ 
++@dataclass(slots=True)
++class LLMToolCall:
++    name: str
++    arguments: str
++
++
+ @dataclass(slots=True)
+ class LLMStreamChunk:
+     delta: str | None = None
+     usage: LLMUsage | None = None
+     finish_reason: str | None = None
+     model: str | None = None
++    tool_calls: list[LLMToolCall] | None = None
+ 
+ 
+ class LLMError(Exception):
+@@ -100,6 +107,7 @@ async def _stream_openai_compatible(
+     messages: list[dict[str, str]],
+     model: str,
+     settings: Settings,
++    tools: list[dict[str, Any]] | None = None,
+     http_client: httpx.AsyncClient | None = None,
+ ) -> AsyncIterator[LLMStreamChunk]:
+     """Stream tokens from an OpenAI-compatible /chat/completions endpoint."""
+@@ -108,12 +116,15 @@ async def _stream_openai_compatible(
+         "Authorization": f"Bearer {settings.llm_api_key.strip()}",
+         "Content-Type": "application/json",
+     }
+-    payload = {
++    payload: dict[str, Any] = {
+         "model": model,
+         "messages": messages,
+         "stream": True,
+         "stream_options": {"include_usage": True},
+     }
++    if tools:
++        payload["tools"] = tools
++        payload["tool_choice"] = "auto"
+ 
+     owns_client = http_client is None
+     is_local_host = urlparse(endpoint).hostname in {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
+@@ -123,6 +134,7 @@ async def _stream_openai_compatible(
+     )
+ 
+     collected_parts: list[str] = []
++    tool_call_buffers: dict[int, dict[str, str]] = {}
+     observed_usage: LLMUsage | None = None
+     observed_model = model
+     finish_reason: str | None = None
+@@ -188,6 +200,20 @@ async def _stream_openai_compatible(
+                     if isinstance(delta_text, str) and delta_text:
+                         collected_parts.append(delta_text)
+                         yield LLMStreamChunk(delta=delta_text, model=observed_model)
++
++                    delta_tool_calls = delta_obj.get("tool_calls")
++                    if isinstance(delta_tool_calls, list):
++                        for tc in delta_tool_calls:
++                            if not isinstance(tc, dict):
++                                continue
++                            idx = int(tc.get("index", 0))
++                            buf = tool_call_buffers.setdefault(idx, {"name": "", "arguments": ""})
++                            fn = tc.get("function")
++                            if isinstance(fn, dict):
++                                if isinstance(fn.get("name"), str):
++                                    buf["name"] += fn["name"]
++                                if isinstance(fn.get("arguments"), str):
++                                    buf["arguments"] += fn["arguments"]
+     except LLMError:
+         raise
+     except httpx.TimeoutException:
+@@ -198,6 +224,12 @@ async def _stream_openai_compatible(
+         if owns_client:
+             await client.aclose()
+ 
++    assembled_tool_calls = [
++        LLMToolCall(name=buf["name"].strip(), arguments=buf["arguments"])
++        for _, buf in sorted(tool_call_buffers.items())
++        if buf["name"].strip()
++    ]
++
+     if observed_usage is None:
+         prompt_tokens = estimate_messages_tokens(messages)
+         completion_tokens = estimate_tokens("".join(collected_parts))
+@@ -209,8 +241,9 @@ async def _stream_openai_compatible(
+ 
+     yield LLMStreamChunk(
+         usage=observed_usage,
+-        finish_reason=finish_reason or "stop",
++        finish_reason=finish_reason or ("tool_calls" if assembled_tool_calls else "stop"),
+         model=observed_model,
++        tool_calls=assembled_tool_calls or None,
+     )
+ 
+ 
+@@ -221,6 +254,7 @@ async def stream_chat_completion(
+     settings: Settings,
+     rag_enabled: bool = False,
+     citations: list[dict] | None = None,
++    tools: list[dict[str, Any]] | None = None,
+     http_client: httpx.AsyncClient | None = None,
+ ) -> AsyncIterator[LLMStreamChunk]:
+     """Stream assistant tokens from either OpenAI-compatible upstream or local mock provider."""
+@@ -234,6 +268,7 @@ async def stream_chat_completion(
+         messages=messages,
+         model=model,
+         settings=settings,
++        tools=tools,
+         http_client=http_client,
+     ):
+         yield chunk
+diff --git a/apps/web/next.config.ts b/apps/web/next.config.ts
+index a8b7383..2f00183 100644
+--- a/apps/web/next.config.ts
++++ b/apps/web/next.config.ts
+@@ -3,6 +3,7 @@ import type { NextConfig } from "next";
+ const nextConfig: NextConfig = {
+   reactStrictMode: true,
+   output: "standalone",
++  devIndicators: false,
+ };
+ 
+ export default nextConfig;
+diff --git a/apps/web/src/components/auth/login-dialog.tsx b/apps/web/src/components/auth/login-dialog.tsx
+index c862490..b6c80cd 100644
+--- a/apps/web/src/components/auth/login-dialog.tsx
++++ b/apps/web/src/components/auth/login-dialog.tsx
+@@ -109,7 +109,7 @@ export function LoginDialog({
+           <div>
+             <DialogTitle className="modal-title">账号登录</DialogTitle>
+             <DialogDescription className="modal-description">
+-              服务端验证 Argon2 密码后签发 HttpOnly JWT Cookie。
++              登录以同步对话历史、私有知识库与用量统计。
+             </DialogDescription>
+           </div>
+           <DialogClose className="icon-close-btn" aria-label="关闭登录弹窗" disabled={busy}>
+@@ -148,9 +148,7 @@ export function LoginDialog({
+                 maxLength={128}
+                 placeholder="输入账号密码"
+               />
+-              <PasswordInputToggle aria-label="显示或隐藏登录密码">
+-                {(state: { visible: boolean }) => (state.visible ? "隐藏" : "显示")}
+-              </PasswordInputToggle>
++              <PasswordInputToggle aria-label="显示或隐藏登录密码" />
+             </PasswordInput>
+             <FieldError match="valueMissing">请填写密码。</FieldError>
+           </Field>
+diff --git a/apps/web/src/components/auth/register-dialog.tsx b/apps/web/src/components/auth/register-dialog.tsx
+index 6bee5a3..0b3852e 100644
+--- a/apps/web/src/components/auth/register-dialog.tsx
++++ b/apps/web/src/components/auth/register-dialog.tsx
+@@ -114,7 +114,7 @@ export function RegisterDialog({
+           <div>
+             <DialogTitle className="modal-title">注册新账号</DialogTitle>
+             <DialogDescription className="modal-description">
+-              账号信息将写入本地 PostgreSQL，密码经 Argon2 哈希后存储。
++              创建账号以启用对话持久化、私有知识库与长期记忆。
+             </DialogDescription>
+           </div>
+           <DialogClose className="icon-close-btn" aria-label="关闭注册弹窗" disabled={busy}>
+@@ -160,7 +160,7 @@ export function RegisterDialog({
+ 
+           <Field name="password" disabled={busy}>
+             <FieldLabel>密码</FieldLabel>
+-            <FieldDescription>8–128 个字符，请使用本地测试专用密码。</FieldDescription>
++            <FieldDescription>8–128 个字符，建议使用字母与数字组合。</FieldDescription>
+             <PasswordInput required autoComplete="new-password">
+               <PasswordInputControl
+                 minLength={8}
+@@ -168,9 +168,7 @@ export function RegisterDialog({
+                 pattern="[\s\S]{8,128}"
+                 placeholder="设置密码（至少 8 位）"
+               />
+-              <PasswordInputToggle aria-label="显示或隐藏密码">
+-                {(state: { visible: boolean }) => (state.visible ? "隐藏" : "显示")}
+-              </PasswordInputToggle>
++              <PasswordInputToggle aria-label="显示或隐藏密码" />
+             </PasswordInput>
+             <FieldError match="valueMissing">请填写密码。</FieldError>
+             <FieldError match="patternMismatch">密码需要 8–128 个字符。</FieldError>
+diff --git a/apps/web/src/components/workspace/chat-panel.tsx b/apps/web/src/components/workspace/chat-panel.tsx
+index 97a7b58..3cb773d 100644
+--- a/apps/web/src/components/workspace/chat-panel.tsx
++++ b/apps/web/src/components/workspace/chat-panel.tsx
+@@ -100,7 +100,7 @@ export function ChatPanel({
+               <Button className="secondary-sm-btn" onClick={onOpenLogin}>
+                 登录
+               </Button>
+-              <Button className="secondary-sm-btn" onClick={onOpenRegister}>
++              <Button className="primary-sm-btn" onClick={onOpenRegister}>
+                 注册账号
+               </Button>
+             </>
+diff --git a/apps/web/src/styles/dialogs.css b/apps/web/src/styles/dialogs.css
+index a65512a..6e204ed 100644
+--- a/apps/web/src/styles/dialogs.css
++++ b/apps/web/src/styles/dialogs.css
+@@ -1,6 +1,7 @@
+ .register-modal {
+   width: min(440px, calc(100vw - 2rem));
+-  border-radius: 14px;
++  padding: 24px;
++  border-radius: 16px;
+   background: var(--surface-elevated);
+ }
+ 
+@@ -13,13 +14,15 @@
+ 
+ .modal-title {
+   margin: 0;
+-  font-size: 17px;
++  font-size: 18px;
+   font-weight: 600;
++  letter-spacing: -0.01em;
+ }
+ 
+ .modal-description {
+   margin: 4px 0 0;
+-  font-size: 12px;
++  font-size: 13px;
++  line-height: 1.45;
+   color: var(--ui-muted-foreground);
+ }
+ 
+@@ -27,16 +30,78 @@
+   display: flex;
+   flex-direction: column;
+   gap: 16px;
+-  margin-top: 8px;
++  margin-top: 16px;
++}
++
++.register-form [data-slot="input"],
++.register-form [data-slot="password-input"] {
++  height: 38px;
++  min-height: 38px;
++  border-radius: 9px;
++  font-size: 13.5px;
++  background: var(--surface-inset);
++  border-color: var(--ui-border);
++}
++
++.register-form [data-slot="input"] {
++  padding-inline: 12px;
++}
++
++.register-form [data-slot="password-input"] {
++  display: flex;
++  align-items: center;
++  overflow: hidden;
++  padding: 0 4px 0 0;
++}
++
++.register-form [data-slot="password-input-control"] {
++  flex: 1;
++  min-width: 0;
++  height: 100%;
++  border: 0;
++  border-radius: 0;
++  padding: 0 8px 0 12px;
++  background: transparent;
++  font-size: 13.5px;
++  color: var(--ui-foreground);
++  box-shadow: none;
++}
++
++.register-form [data-slot="password-input-toggle"] {
++  flex-shrink: 0;
++  width: 30px;
++  height: 30px;
++  padding: 0;
++  border-radius: 6px;
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  color: var(--ui-muted-foreground);
++}
++
++.register-form [data-slot="password-input-toggle"]:hover {
++  color: var(--ui-foreground);
++  background: var(--surface-hover);
++}
++
++.register-form input:-webkit-autofill,
++.register-form input:-webkit-autofill:hover,
++.register-form input:-webkit-autofill:focus,
++.register-form input:-webkit-autofill:active {
++  -webkit-box-shadow: 0 0 0 1000px var(--surface-inset) inset !important;
++  box-shadow: 0 0 0 1000px var(--surface-inset) inset !important;
++  -webkit-text-fill-color: var(--ui-foreground) !important;
++  caret-color: var(--ui-foreground);
++  transition: background-color 9999s ease-out 0s;
+ }
+ 
+ .dialog-alert {
+   padding: 10px 12px;
+-  border-radius: 8px;
++  border-radius: 9px;
+   background: var(--alert-bg);
+   border: 1px solid var(--alert-border);
+   color: var(--alert-fg);
+-  font-size: 12px;
++  font-size: 12.5px;
+ }
+ 
+ .dialog-alert p {
+@@ -52,5 +117,15 @@
+   display: flex;
+   justify-content: flex-end;
+   gap: 10px;
+-  margin-top: 4px;
++  margin-top: 6px;
++}
++
++.modal-actions .primary-btn,
++.modal-actions .secondary-btn {
++  height: 36px;
++  min-width: 84px;
++  padding: 0 16px;
++  border-radius: 8px;
++  font-size: 13px;
++  font-weight: 500;
+ }
+diff --git a/apps/web/src/styles/inspector.css b/apps/web/src/styles/inspector.css
+index 02e39ee..4bfff2b 100644
+--- a/apps/web/src/styles/inspector.css
++++ b/apps/web/src/styles/inspector.css
+@@ -136,6 +136,8 @@
+ }
+ 
+ .log-pill {
++  height: auto;
++  min-height: 26px;
+   display: inline-flex;
+   align-items: center;
+   gap: 6px;
+@@ -145,6 +147,7 @@
+   background: var(--surface-elevated);
+   color: var(--ui-foreground);
+   font-size: 11px;
++  white-space: normal;
+ }
+ 
+ .log-pill.is-active {
+diff --git a/apps/web/src/styles/workspace.css b/apps/web/src/styles/workspace.css
+index d526cca..bcaf0d3 100644
+--- a/apps/web/src/styles/workspace.css
++++ b/apps/web/src/styles/workspace.css
+@@ -86,23 +86,29 @@
+   grid-template-columns: 1fr 1fr;
+   gap: 4px;
+   padding: 3px;
++  border: 0;
+   border-radius: 8px;
+   background: var(--surface-nav-track);
+ }
+ 
+ .nav-tab {
++  height: auto;
+   border: 0;
++  border-bottom: 0;
+   border-radius: 6px;
+   padding: 6px 10px;
+   background: transparent;
+   color: var(--ui-muted-foreground);
+   font-size: 13px;
+   font-weight: 500;
++  justify-content: center;
+   text-align: center;
+   cursor: pointer;
++  transition: background 0.15s ease, color 0.15s ease;
+ }
+ 
+-.nav-tab[data-selected] {
++.nav-tab[data-selected],
++.nav-tab[aria-selected="true"] {
+   background: var(--surface-elevated);
+   color: var(--ui-foreground);
+   box-shadow: var(--nav-active-shadow);
+@@ -145,16 +151,21 @@
+ .conversation-item {
+   flex: 1;
+   min-width: 0;
++  height: auto;
++  min-height: 48px;
+   display: flex;
+   flex-direction: column;
+   align-items: flex-start;
+-  gap: 2px;
++  justify-content: center;
++  gap: 3px;
+   padding: 8px 10px;
+   border: 0;
+   border-radius: 8px;
+   background: transparent;
+   text-align: left;
++  white-space: normal;
+   color: var(--ui-foreground);
++  transition: background 0.15s ease;
+ }
+ 
+ .conversation-delete-btn {
+@@ -218,6 +229,34 @@
+   border: 1px solid var(--ui-border);
+ }
+ 
++.account-card.is-guest {
++  flex-direction: column;
++  align-items: stretch;
++  gap: 10px;
++  padding: 12px;
++}
++
++.account-card.is-guest .account-info {
++  gap: 2px;
++}
++
++.account-card.is-guest .account-info span {
++  white-space: normal;
++  line-height: 1.4;
++}
++
++.account-card.is-guest .account-actions {
++  display: grid;
++  grid-template-columns: 1fr 1fr;
++  gap: 8px;
++  width: 100%;
++}
++
++.account-card.is-guest .account-actions button {
++  width: 100%;
++  justify-content: center;
++}
++
+ .user-avatar {
+   width: 32px;
+   height: 32px;
+@@ -529,28 +568,57 @@
+ .prompt-grid {
+   display: grid;
+   grid-template-columns: repeat(3, minmax(0, 1fr));
+-  gap: 10px;
++  align-items: stretch;
++  gap: 12px;
+   width: 100%;
++  max-width: 740px;
+ }
+ 
+ .prompt-card {
+   display: flex;
+   align-items: flex-start;
+   justify-content: space-between;
+-  gap: 8px;
+-  padding: 12px 14px;
+-  border-radius: 10px;
++  gap: 10px;
++  width: 100%;
++  height: auto;
++  min-height: 82px;
++  padding: 14px 16px;
++  border-radius: 12px;
+   border: 1px solid var(--ui-border);
+   background: var(--surface-elevated);
+   color: var(--ui-foreground);
+   font-size: 13px;
++  font-weight: 400;
+   text-align: left;
+-  line-height: 1.45;
++  line-height: 1.5;
++  white-space: normal;
++  overflow-wrap: anywhere;
++  transition:
++    border-color 0.15s ease,
++    background 0.15s ease,
++    transform 0.15s ease;
++}
++
++.prompt-card > span:first-child {
++  flex: 1;
++  min-width: 0;
++}
++
++.prompt-card > span:last-child {
++  flex-shrink: 0;
++  color: var(--ui-muted-foreground);
++  transition: transform 0.15s ease, color 0.15s ease;
+ }
+ 
+ .prompt-card:hover {
+   border-color: var(--border-hover);
+   background: var(--surface-hover);
++  transform: translateY(-1px);
++}
++
++.prompt-card:hover > span:last-child {
++  color: var(--ui-foreground);
++  transform: translate(1px, -1px);
+ }
+ 
+ .message-list {
+@@ -746,11 +814,13 @@
+ }
+ 
+ .inline-link-btn {
++  height: auto;
++  line-height: 1.4;
+   border: 1px solid var(--system-btn-border);
+   background: var(--system-btn-bg);
+   color: var(--badge-ok-fg);
+   border-radius: 999px;
+-  padding: 2px 10px;
++  padding: 3px 10px;
+   font-size: 12px;
+   font-weight: 500;
+ }
+@@ -776,6 +846,11 @@
+   border-radius: 14px;
+   background: var(--surface-elevated);
+   box-shadow: var(--shadow-composer);
++  transition: border-color 0.15s ease, box-shadow 0.15s ease;
++}
++
++.composer-form:focus-within {
++  border-color: var(--border-hover);
+ }
+ 
+ .composer-input {
+@@ -806,22 +881,28 @@
+ }
+ 
+ .send-btn {
+-  padding: 6px 14px;
+-  border: 0;
++  height: 32px;
++  padding: 0 16px;
++  border: 1px solid transparent;
+   border-radius: 8px;
+   background: var(--ui-primary);
+   color: var(--ui-primary-foreground);
+   font-size: 13px;
+   font-weight: 500;
++  transition: background 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+ }
+ 
+ .send-btn:disabled {
+-  opacity: 0.4;
++  opacity: 1;
++  background: var(--surface-subtle);
++  color: var(--ui-muted-foreground);
++  border-color: var(--border-subtle);
+   cursor: not-allowed;
+ }
+ 
+ .stop-btn {
+-  padding: 6px 14px;
++  height: 32px;
++  padding: 0 14px;
+   border: 1px solid var(--accent-red);
+   border-radius: 8px;
+   background: transparent;
+@@ -1030,12 +1111,20 @@
+ .knowledge-empty-card {
+   max-width: 560px;
+   width: 100%;
++  margin: 48px auto 0;
+   padding: 28px;
+   border: 1px solid var(--ui-border);
+   border-radius: 14px;
+   background: var(--surface-knowledge);
+ }
+ 
++.knowledge-empty-card .primary-sm-btn,
++.knowledge-empty-card .secondary-sm-btn {
++  height: 36px;
++  padding: 0 18px;
++  font-size: 13px;
++}
++
+ .knowledge-badge {
+   display: inline-block;
+   font-size: 11px;

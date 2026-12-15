@@ -1,0 +1,2 @@
+REAL_PG_CONCURRENT_RESUME {"returned_statuses": ["completed", "completed"], "memory_count": 2, "assistant_message_count": 2, "persisted_run_status": "completed", "verification_boundary": "real PostgreSQL; local deterministic Embedding"}
+CLEANUP {"users_remaining": 0, "memories_remaining": 0}

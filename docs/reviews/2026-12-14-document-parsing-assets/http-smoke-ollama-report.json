@@ -1,0 +1,103 @@
+{
+  "checks": [
+    {
+      "health": {
+        "postgres": "ok",
+        "redis": "ok"
+      }
+    }
+  ],
+  "files": [
+    {
+      "file": "scan.pdf",
+      "document_id": "bb7bca16-733c-4335-afe7-fd83d66dc4f3",
+      "seconds_upload_to_ready": 48.5,
+      "chunk_count": 6,
+      "embedding_provider": "openai-compatible",
+      "hit_pages": [
+        1,
+        2
+      ],
+      "has_table_hit": false,
+      "source_matches": true
+    },
+    {
+      "file": "table.pdf",
+      "document_id": "6f134f6c-4e70-4958-8af2-98a1b8bef491",
+      "seconds_upload_to_ready": 60.45,
+      "chunk_count": 3,
+      "embedding_provider": "openai-compatible",
+      "hit_pages": [
+        1
+      ],
+      "has_table_hit": true,
+      "source_matches": true
+    },
+    {
+      "file": "screenshot.png",
+      "document_id": "f6db0627-f9b1-4ab9-b2f8-f7f56f3cc937",
+      "seconds_upload_to_ready": 15.14,
+      "chunk_count": 3,
+      "embedding_provider": "openai-compatible",
+      "hit_pages": [
+        1
+      ],
+      "has_table_hit": false,
+      "source_matches": true
+    }
+  ],
+  "answer": {
+    "provider": "openai-compatible",
+    "content": "武汉出差住宿费每晚**不超过 350 元**。\n\n**依据：**\n- [1] scan.pdf（第 1 页）：员工前往武汉出差，住宿费每晚不超过 350 元。\n- [2] table.pdf（第 1 页）：内容同上，单独印证。\n- [3] screenshot.png（第 1 页）：内容同上，单独印证。\n\n三份来源表述一致，可确认该标准为 350 元/晚。",
+    "citations": [
+      {
+        "chunk_id": "ee5f6eda-ceaa-4133-a24a-6ca839a31641",
+        "document_id": "bb7bca16-733c-4335-afe7-fd83d66dc4f3",
+        "filename": "scan.pdf",
+        "chunk_index": 1,
+        "score": 0.8775,
+        "preview": "员工前往武汉出差，住宿费每晚不超过350元。",
+        "page_number": 1,
+        "block_type": "text",
+        "bbox": [
+          0.07647058823529412,
+          0.11282660332541568,
+          0.6529411764705882,
+          0.13123515439429928
+        ]
+      },
+      {
+        "chunk_id": "f1204934-5927-47db-b06b-994ab93ead88",
+        "document_id": "6f134f6c-4e70-4958-8af2-98a1b8bef491",
+        "filename": "table.pdf",
+        "chunk_index": 1,
+        "score": 0.8775,
+        "preview": "员工前往武汉出差，住宿费每晚不超过350元。",
+        "page_number": 1,
+        "block_type": "text",
+        "bbox": [
+          0.07647058823529412,
+          0.11282660332541568,
+          0.6529411764705882,
+          0.13123515439429928
+        ]
+      },
+      {
+        "chunk_id": "b3e7de23-490b-4760-a6e4-5eaca7af2924",
+        "document_id": "f6db0627-f9b1-4ab9-b2f8-f7f56f3cc937",
+        "filename": "screenshot.png",
+        "chunk_index": 1,
+        "score": 0.8775,
+        "preview": "员工前往武汉出差，住宿费每晚不超过350元。",
+        "page_number": 1,
+        "block_type": "text",
+        "bbox": [
+          0.0761478163493841,
+          0.11322248614410134,
+          0.6528555431131019,
+          0.13143309580364212
+        ]
+      }
+    ]
+  }
+}

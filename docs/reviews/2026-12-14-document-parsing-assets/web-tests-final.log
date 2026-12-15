@@ -1,0 +1,20 @@
+
+> @ai-fullstack/web@0.1.0 test
+> vitest run
+
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.2 [39m[90m/home/vae/person/ai-fullstack/apps/web[39m
+
+ [32m✓[39m src/test/chat-markdown.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 250[2mms[22m[39m
+ [32m✓[39m src/test/document-upload.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[33m 3528[2mms[22m[39m
+   [33m[2m✓[22m[39m uploads a PDF as binary FormData, polls to ready, and links the original[33m 3310[2mms[22m[39m
+ [32m✓[39m src/test/page.test.tsx [2m([22m[2m16 tests[22m[2m)[22m[33m 3638[2mms[22m[39m
+   [33m[2m✓[22m[39m registers via dialog, logs event into chat, and inspects trace in drawer without exposing password[33m 407[2mms[22m[39m
+   [33m[2m✓[22m[39m UI SDK agent discovers controls and renders when native WebMCP returns void[33m 418[2mms[22m[39m
+   [33m[2m✓[22m[39m ingests knowledge document, runs pgvector recall search, and renders RAG citations in chat[33m 412[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m3 passed[39m[22m[90m (3)[39m
+[2m      Tests [22m [1m[32m23 passed[39m[22m[90m (23)[39m
+[2m   Start at [22m 11:09:17
+[2m   Duration [22m 4.90s[2m (tests 68%, environment 20%, import 7%, setup 3%, transform 2%)[22m
+
