@@ -17,9 +17,11 @@ import type {
   PublicUser,
   RetrievedChunk,
 } from "@/lib/types";
+import { API_BASE } from "@/lib/types";
 
 type KnowledgePanelProps = {
   currentUser: PublicUser | null;
+  authChecking: boolean;
   documents: KnowledgeDocument[];
   loading: boolean;
   devMode: boolean;
@@ -32,6 +34,8 @@ type KnowledgePanelProps = {
     contentType: string;
   }) => Promise<string | null>;
   onDeleteDocument: (documentId: string) => Promise<string | null>;
+  onUploadFile: (file: File) => Promise<string | null>;
+  onRetryDocument: (documentId: string) => Promise<string | null>;
   onSearchDocuments: (
     query: string
   ) => Promise<{ results: RetrievedChunk[]; provider: string; error?: string }>;
@@ -46,12 +50,14 @@ function formatFileSize(bytes: number): string {
 function formatDocumentStatus(status: string): string {
   if (status === "ready") return "已就绪";
   if (status === "processing") return "处理中";
+  if (status === "pending") return "等待处理";
   if (status === "failed") return "处理失败";
   return status;
 }
 
 export function KnowledgePanel({
   currentUser,
+  authChecking,
   documents,
   loading,
   devMode,
@@ -60,6 +66,8 @@ export function KnowledgePanel({
   onOpenRegister,
   onUploadDocument,
   onDeleteDocument,
+  onUploadFile,
+  onRetryDocument,
   onSearchDocuments,
 }: KnowledgePanelProps) {
   const [filename, setFilename] = useState("notes.md");
@@ -117,23 +125,32 @@ export function KnowledgePanel({
     event.target.value = "";
     if (!file) return;
 
+    const isBinary = /\.(pdf|png|jpe?g)$/i.test(file.name);
+    if (file.size > (isBinary ? 20 : 2) * 1024 * 1024) {
+      setUploadError(`文件过大，最大支持 ${isBinary ? 20 : 2} MB。`);
+      return;
+    }
+
     setSubmitting(true);
     setUploadError(null);
     setUploadNotice(null);
     try {
-      const text = await file.text();
-      const error = await onUploadDocument({
-        filename: file.name,
-        content: text,
-        contentType: file.type || "text/markdown",
-      });
+      const error = isBinary
+        ? await onUploadFile(file)
+        : await onUploadDocument({
+            filename: file.name,
+            content: await file.text(),
+            contentType: file.type || "text/markdown",
+          });
       if (error) {
         setUploadError(error);
       } else {
-        setUploadNotice(`文件「${file.name}」已上传并添加到知识库。`);
+        setUploadNotice(isBinary
+          ? `文件「${file.name}」已上传，处理状态会在下方自动更新。`
+          : `文件「${file.name}」已上传并添加到知识库。`);
       }
     } catch {
-      setUploadError("读取本地文件失败，请确认文件为 UTF-8 编码的 .md 或 .txt。");
+      setUploadError("文件上传失败，请检查文件后重试。");
     } finally {
       setSubmitting(false);
     }
@@ -181,13 +198,31 @@ export function KnowledgePanel({
       <ScrollArea className="chat-scroll">
         <ScrollAreaViewport className="chat-viewport">
           <ScrollAreaContent className="knowledge-content">
-            {!currentUser ? (
+            {authChecking ? (
+              <div
+                className="panel-loading-skeleton"
+                role="status"
+                aria-label="正在加载知识库"
+              >
+                <div className="panel-skeleton-card">
+                  <span className="skeleton-line is-lg" style={{ width: "28%" }} />
+                  <span className="skeleton-line is-sm" style={{ width: "54%" }} />
+                  <span className="skeleton-line" style={{ width: "100%", height: 36 }} />
+                  <span className="skeleton-line" style={{ width: "100%", height: 88 }} />
+                </div>
+                <div className="panel-skeleton-card">
+                  <span className="skeleton-line is-lg" style={{ width: "24%" }} />
+                  <span className="skeleton-line" style={{ width: "72%" }} />
+                  <span className="skeleton-line" style={{ width: "58%" }} />
+                </div>
+              </div>
+            ) : !currentUser ? (
               <div className="knowledge-stage">
                 <div className="knowledge-empty-card">
                   <span className="knowledge-badge">个人知识库</span>
                   <h2>沉淀你的专属资料</h2>
                   <p>
-                    登录后可上传 Markdown 或 TXT 文档，也可以直接粘贴笔记。在对话中开启「知识库检索」后，AI 会优先结合你的资料给出带出处的回答。
+                    登录后可上传 PDF、图片、Markdown 或 TXT 文档，也可以直接粘贴笔记。在对话中开启「知识库检索」后，AI 会优先结合你的资料给出带出处的回答。
                   </p>
                   <div className="knowledge-auth-actions">
                     <Button className="primary-sm-btn" onClick={onOpenLogin}>
@@ -203,7 +238,7 @@ export function KnowledgePanel({
                   <div className="knowledge-specs">
                     <div>
                       <span>支持格式</span>
-                      <strong>Markdown / TXT</strong>
+                      <strong>PDF / 图片 / Markdown / TXT</strong>
                     </div>
                     <div>
                       <span>智能引用</span>
@@ -228,13 +263,13 @@ export function KnowledgePanel({
                     <div className="knowledge-card-head">
                       <div>
                         <h2>添加知识文档</h2>
-                        <p>支持上传 .md / .txt 文件，或直接粘贴正文保存。</p>
+                        <p>支持 PDF、PNG/JPEG（最大20 MB、PDF最多30页），以及 Markdown/TXT（最大2 MB），也可粘贴正文。</p>
                       </div>
                       <div>
                         <input
                           ref={fileInputRef}
                           type="file"
-                          accept=".md,.markdown,.txt,text/plain,text/markdown"
+                          accept=".md,.markdown,.txt,.pdf,.png,.jpg,.jpeg,text/plain,text/markdown,application/pdf,image/png,image/jpeg"
                           hidden
                           onChange={(event) => void handleFileChange(event)}
                         />
@@ -315,12 +350,45 @@ export function KnowledgePanel({
                       </div>
                     </div>
 
-                    {documents.length === 0 ? (
-                      <div className="knowledge-empty-inline">
+                    {loading && documents.length === 0 ? (
+                      <div
+                        className="doc-skeleton-list"
+                        role="status"
+                        aria-label="正在加载文档列表"
+                      >
+                        {["48%", "62%", "40%"].map((width, idx) => (
+                          <div key={idx} className="doc-skeleton-item">
+                            <div className="doc-skeleton-info">
+                              <span className="skeleton-line" style={{ width }} />
+                              <span
+                                className="skeleton-line is-sm"
+                                style={{ width: "28%" }}
+                              />
+                            </div>
+                            <span
+                              className="skeleton-pill"
+                              style={{ width: 44, height: 22 }}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    ) : documents.length === 0 ? (
+                      <div className="empty-placeholder">
+                        <span className="empty-placeholder-icon" aria-hidden="true">
+                          ▤
+                        </span>
                         <strong>还没有文档</strong>
                         <span>
-                          上传第一份 Markdown 或 TXT 文档，让 AI 基于你的资料回答问题。
+                          上传第一份 PDF、图片或文本文档，让 AI 基于你的资料回答问题。
                         </span>
+                        <Button
+                          className="secondary-sm-btn empty-placeholder-action"
+                          type="button"
+                          disabled={submitting}
+                          onClick={() => fileInputRef.current?.click()}
+                        >
+                          选择文件上传
+                        </Button>
                       </div>
                     ) : (
                       <ul className="doc-list">
@@ -333,7 +401,16 @@ export function KnowledgePanel({
                                 {formatDocumentStatus(doc.status)}
                                 {devMode ? ` · ${doc.chunk_count} 个切片` : ""}
                               </span>
+                              {doc.status === "failed" && <span role="alert">{doc.error_message || "处理失败，请重试。"}</span>}
                             </div>
+                            {["application/pdf", "image/png", "image/jpeg"].includes(doc.content_type) && (
+                              <a href={`${API_BASE}/documents/${doc.id}/source`} target="_blank" rel="noreferrer">查看原文</a>
+                            )}
+                            {doc.status === "failed" && (
+                              <Button className="ghost-sm-btn" onClick={async () => {
+                                setActionError(await onRetryDocument(doc.id));
+                              }}>重试</Button>
+                            )}
                             <Button
                               className="ghost-sm-btn"
                               aria-label={`删除文档 ${doc.filename}`}
@@ -402,6 +479,7 @@ export function KnowledgePanel({
                                     <strong>
                                       [{idx + 1}] {hit.filename} · 片段 #
                                       {hit.chunk_index}
+                                      {hit.page_number ? ` · 第 ${hit.page_number} 页` : ""}
                                     </strong>
                                     <span className="rag-tag">
                                       相似度 {Math.round(hit.score * 100)}%

@@ -15,7 +15,9 @@ import type { PublicUser, UserMemory } from "@/lib/types";
 
 type MemoryPanelProps = {
   currentUser: PublicUser | null;
+  authChecking: boolean;
   memories: UserMemory[];
+  loading: boolean;
   onBackToChat: () => void;
   onOpenLogin: () => void;
   onOpenRegister: () => void;
@@ -32,7 +34,9 @@ function formatCategory(category: string): string {
 
 export function MemoryPanel({
   currentUser,
+  authChecking,
   memories,
+  loading,
   onBackToChat,
   onOpenLogin,
   onOpenRegister,
@@ -84,7 +88,24 @@ export function MemoryPanel({
       <ScrollArea className="chat-scroll">
         <ScrollAreaViewport className="chat-viewport">
           <ScrollAreaContent className="knowledge-content">
-            {!currentUser ? (
+            {authChecking ? (
+              <div
+                className="panel-loading-skeleton"
+                role="status"
+                aria-label="正在加载个人记忆"
+              >
+                <div className="panel-skeleton-card">
+                  <span className="skeleton-line is-lg" style={{ width: "26%" }} />
+                  <span className="skeleton-line is-sm" style={{ width: "58%" }} />
+                  <span className="skeleton-line" style={{ width: "100%", height: 36 }} />
+                </div>
+                <div className="panel-skeleton-card">
+                  <span className="skeleton-line is-lg" style={{ width: "24%" }} />
+                  <span className="skeleton-line" style={{ width: "68%" }} />
+                  <span className="skeleton-line" style={{ width: "52%" }} />
+                </div>
+              </div>
+            ) : !currentUser ? (
               <div className="knowledge-stage">
                 <div className="knowledge-empty-card">
                   <span className="knowledge-badge">跨会话记忆</span>
@@ -102,6 +123,20 @@ export function MemoryPanel({
                     >
                       注册账号
                     </Button>
+                  </div>
+                  <div className="knowledge-specs">
+                    <div>
+                      <span>跨会话生效</span>
+                      <strong>新对话自动应用</strong>
+                    </div>
+                    <div>
+                      <span>可控可管理</span>
+                      <strong>随时新增或删除</strong>
+                    </div>
+                    <div>
+                      <span>隐私保护</span>
+                      <strong>仅当前账号可见</strong>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -159,8 +194,33 @@ export function MemoryPanel({
                     </div>
                   </div>
 
-                  {memories.length === 0 ? (
-                    <div className="knowledge-empty-inline">
+                  {loading && memories.length === 0 ? (
+                    <div
+                      className="doc-skeleton-list"
+                      role="status"
+                      aria-label="正在加载已保存记忆"
+                    >
+                      {["64%", "52%", "74%"].map((width, idx) => (
+                        <div key={idx} className="doc-skeleton-item">
+                          <div className="doc-skeleton-info">
+                            <span className="skeleton-line" style={{ width }} />
+                            <span
+                              className="skeleton-line is-sm"
+                              style={{ width: "22%" }}
+                            />
+                          </div>
+                          <span
+                            className="skeleton-pill"
+                            style={{ width: 44, height: 22 }}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  ) : memories.length === 0 ? (
+                    <div className="empty-placeholder">
+                      <span className="empty-placeholder-icon" aria-hidden="true">
+                        ✦
+                      </span>
                       <strong>还没有保存任何记忆</strong>
                       <span>
                         添加你的职业背景、常用技术栈或回答风格，让每次对话更懂你。

@@ -52,6 +52,9 @@ export type ChatCitation = {
   chunk_index: number;
   score: number;
   preview: string;
+  page_number?: number | null;
+  block_type?: string | null;
+  bbox?: number[] | null;
 };
 
 export type KnowledgeDocument = {
@@ -73,6 +76,9 @@ export type RetrievedChunk = {
   chunk_index: number;
   content: string;
   score: number;
+  page_number?: number | null;
+  block_type?: string | null;
+  bbox?: number[] | null;
 };
 
 export type UserMemory = {

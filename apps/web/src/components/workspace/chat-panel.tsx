@@ -20,6 +20,8 @@ import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { TabsPanel } from "@ui-sdk/react/tabs";
 import { Textarea } from "@ui-sdk/react/textarea";
 import type { AgentInterrupt, Conversation, PublicUser } from "@/lib/types";
+import { API_BASE } from "@/lib/types";
+import { MessageMarkdown } from "./message-markdown";
 
 const SUGGESTED_PROMPTS = [
   "帮我整理一份结构清晰的周报框架，突出关键进展与下周计划",
@@ -30,6 +32,8 @@ const SUGGESTED_PROMPTS = [
 type ChatPanelProps = {
   conversation: Conversation | undefined;
   currentUser: PublicUser | null;
+  authChecking?: boolean;
+  messagesLoading?: boolean;
   ragEnabled: boolean;
   devMode: boolean;
   draft: string;
@@ -81,6 +85,8 @@ function getInterruptDescription(
 export function ChatPanel({
   conversation,
   currentUser,
+  authChecking = false,
+  messagesLoading = false,
   ragEnabled,
   devMode,
   draft,
@@ -92,7 +98,6 @@ export function ChatPanel({
   onStopStreaming,
   onResumeAgentRun,
   onOpenLogin,
-  onOpenRegister,
   onOpenInspectorForLog,
 }: ChatPanelProps) {
   const chatScrollController = useMemo(() => createScrollAreaController(), []);
@@ -142,19 +147,23 @@ export function ChatPanel({
               <SwitchThumb className="switch-thumb" />
             </Switch>
           </label>
-          {currentUser ? (
+          {authChecking ? (
+            <span
+              className="skeleton-pill"
+              style={{ width: 68 }}
+              aria-hidden="true"
+            />
+          ) : currentUser ? (
             <span className="user-pill" title={currentUser.email}>
               {currentUser.display_name || currentUser.email}
             </span>
           ) : (
-            <>
-              <Button className="secondary-sm-btn" onClick={onOpenLogin}>
-                登录
-              </Button>
-              <Button className="primary-sm-btn" onClick={onOpenRegister}>
-                注册账号
-              </Button>
-            </>
+            <Button
+              className="ghost-sm-btn header-login-btn"
+              onClick={onOpenLogin}
+            >
+              登录
+            </Button>
           )}
         </div>
       </header>
@@ -166,7 +175,40 @@ export function ChatPanel({
       >
         <ScrollAreaViewport className="chat-viewport">
           <ScrollAreaContent className="chat-content">
-            {!conversation || conversation.messages.length === 0 ? (
+            {authChecking || messagesLoading ? (
+              <div
+                className="chat-loading-skeleton"
+                role="status"
+                aria-label="正在加载对话内容"
+              >
+                <div className="chat-skeleton-turn">
+                  <div className="chat-skeleton-user">
+                    <span className="skeleton-line" style={{ width: "82%" }} />
+                    <span className="skeleton-line" style={{ width: "54%" }} />
+                  </div>
+                  <div className="chat-skeleton-assistant">
+                    <span className="skeleton-line is-sm" style={{ width: 56 }} />
+                    <span className="skeleton-line" style={{ width: "92%" }} />
+                    <span className="skeleton-line" style={{ width: "86%" }} />
+                    <span className="skeleton-line" style={{ width: "68%" }} />
+                    <div className="chat-skeleton-footer">
+                      <span className="skeleton-pill" style={{ width: 120 }} />
+                      <span className="skeleton-pill" style={{ width: 148 }} />
+                    </div>
+                  </div>
+                </div>
+                <div className="chat-skeleton-turn">
+                  <div className="chat-skeleton-user" style={{ width: "min(240px, 55%)" }}>
+                    <span className="skeleton-line" style={{ width: "76%" }} />
+                  </div>
+                  <div className="chat-skeleton-assistant">
+                    <span className="skeleton-line is-sm" style={{ width: 56 }} />
+                    <span className="skeleton-line" style={{ width: "88%" }} />
+                    <span className="skeleton-line" style={{ width: "62%" }} />
+                  </div>
+                </div>
+              </div>
+            ) : !conversation || conversation.messages.length === 0 ? (
               <div className="chat-empty">
                 <div className="chat-empty-badge">AI Workspace</div>
                 <h2>你好，今天想处理什么？</h2>
@@ -210,50 +252,47 @@ export function ChatPanel({
                         )}
                       </div>
                     ) : (
-                      <article className="message-bubble">
-                        <header className="message-meta">
-                          <span>
-                            {message.role === "user"
-                              ? currentUser?.display_name || "你"
-                              : "AI 助手"}
-                          </span>
-                          {message.role === "assistant" && message.streaming && (
-                            <span className="streaming-tag">生成中…</span>
-                          )}
-                          {message.role === "assistant" && message.aborted && (
-                            <span className="aborted-tag">已停止</span>
-                          )}
-                          {devMode &&
-                            message.role === "assistant" &&
-                            message.provider === "mock" && (
+                      <article
+                        className="message-bubble"
+                        aria-label={
+                          message.role === "user"
+                            ? currentUser?.display_name || "你"
+                            : "AI 助手"
+                        }
+                      >
+                        {message.role === "assistant" && (
+                          <header className="message-meta">
+                            <span>AI 助手</span>
+                            {message.streaming && (
+                              <span className="streaming-tag">生成中…</span>
+                            )}
+                            {message.aborted && (
+                              <span className="aborted-tag">已停止</span>
+                            )}
+                            {devMode && message.provider === "mock" && (
                               <span className="provider-tag">模拟流</span>
                             )}
-                          {devMode &&
-                            message.role === "assistant" &&
-                            typeof message.ragEnabled === "boolean" && (
-                              <span className="rag-tag">
-                                {message.ragEnabled ? "RAG 已启用" : "纯模型"}
-                              </span>
-                            )}
-                          {devMode &&
-                            message.role === "assistant" &&
-                            message.memories &&
-                            message.memories.length > 0 && (
-                              <span className="memory-tag">
-                                已召回 {message.memories.length} 条长期记忆
-                              </span>
-                            )}
-                          {devMode &&
-                            message.role === "assistant" &&
-                            message.usage &&
-                            message.usage.total_tokens > 0 && (
-                              <span className="usage-tag">
-                                {message.usage.total_tokens} tokens
-                              </span>
-                            )}
-                          {devMode &&
-                            message.role === "assistant" &&
-                            message.requestLogId && (
+                            {devMode &&
+                              typeof message.ragEnabled === "boolean" && (
+                                <span className="rag-tag">
+                                  {message.ragEnabled ? "RAG 已启用" : "纯模型"}
+                                </span>
+                              )}
+                            {devMode &&
+                              message.memories &&
+                              message.memories.length > 0 && (
+                                <span className="memory-tag">
+                                  已召回 {message.memories.length} 条长期记忆
+                                </span>
+                              )}
+                            {devMode &&
+                              message.usage &&
+                              message.usage.total_tokens > 0 && (
+                                <span className="usage-tag">
+                                  {message.usage.total_tokens} tokens
+                                </span>
+                              )}
+                            {devMode && message.requestLogId && (
                               <Button
                                 className="inline-link-btn"
                                 onClick={() =>
@@ -263,11 +302,16 @@ export function ChatPanel({
                                 查看请求链路
                               </Button>
                             )}
-                        </header>
-                        <p>
-                          {message.content ||
-                            (message.streaming ? "正在思考并生成回复…" : "")}
-                        </p>
+                          </header>
+                        )}
+                        {message.role === "assistant" ? (
+                          <MessageMarkdown
+                            content={message.content ||
+                              (message.streaming ? "正在思考并生成回复…" : "")}
+                          />
+                        ) : (
+                          <p>{message.content}</p>
+                        )}
                         {message.role === "assistant" && message.interrupt && (
                           <div
                             className="hitl-card"
@@ -331,16 +375,49 @@ export function ChatPanel({
                         )}
                         {!devMode &&
                           message.role === "assistant" &&
-                          message.memories &&
-                          message.memories.length > 0 && (
-                            <div className="message-subtle-note">
-                              已结合你的个人记忆回答
-                            </div>
+                          ((message.memories && message.memories.length > 0) ||
+                            (message.citations &&
+                              message.citations.length > 0)) && (
+                            <footer className="message-footer">
+                              {message.memories &&
+                                message.memories.length > 0 && (
+                                  <span className="message-memory-pill">
+                                    已结合你的个人记忆回答
+                                  </span>
+                                )}
+                              {message.citations &&
+                                message.citations.length > 0 && (
+                                  <details
+                                    className="citations-details"
+                                    aria-label="知识库参考来源"
+                                  >
+                                    <summary className="citations-summary">
+                                      参考了 {message.citations.length}{" "}
+                                      处知识库内容
+                                    </summary>
+                                    <ul className="citations-list">
+                                      {message.citations.map((cite, index) => (
+                                        <li
+                                          key={`${cite.chunk_id}-${index}`}
+                                          className="citation-item"
+                                        >
+                                          <strong>
+                                            [{index + 1}] {cite.filename}
+                                            {cite.page_number ? ` · 第 ${cite.page_number} 页` : ""}
+                                          </strong>
+                                          {cite.page_number && <a href={`${API_BASE}/documents/${cite.document_id}/source#page=${cite.page_number}`} target="_blank" rel="noreferrer">查看原文</a>}
+                                          <span>{cite.preview}</span>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  </details>
+                                )}
+                            </footer>
                           )}
-                        {message.role === "assistant" &&
+                        {devMode &&
+                          message.role === "assistant" &&
                           message.citations &&
-                          message.citations.length > 0 &&
-                          (devMode ? (
+                          message.citations.length > 0 && (
                             <div
                               className="citations-box"
                               aria-label="知识库参考来源"
@@ -358,35 +435,15 @@ export function ChatPanel({
                                       [{index + 1}] {cite.filename} · 片段 #
                                       {cite.chunk_index}（相似度{" "}
                                       {Math.round(cite.score * 100)}%）
+                                      {cite.page_number ? ` · 第 ${cite.page_number} 页` : ""}
                                     </strong>
+                                    {cite.page_number && <a href={`${API_BASE}/documents/${cite.document_id}/source#page=${cite.page_number}`} target="_blank" rel="noreferrer">查看原文</a>}
                                     <span>{cite.preview}</span>
                                   </li>
                                 ))}
                               </ul>
                             </div>
-                          ) : (
-                            <details
-                              className="citations-details"
-                              aria-label="知识库参考来源"
-                            >
-                              <summary className="citations-summary">
-                                参考了 {message.citations.length} 处知识库内容
-                              </summary>
-                              <ul className="citations-list">
-                                {message.citations.map((cite, index) => (
-                                  <li
-                                    key={`${cite.chunk_id}-${index}`}
-                                    className="citation-item"
-                                  >
-                                    <strong>
-                                      [{index + 1}] {cite.filename}
-                                    </strong>
-                                    <span>{cite.preview}</span>
-                                  </li>
-                                ))}
-                              </ul>
-                            </details>
-                          ))}
+                          )}
                       </article>
                     )}
                   </li>

@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { Avatar, AvatarFallback } from "@ui-sdk/react/avatar";
 import { Button } from "@ui-sdk/react/button";
 import {
@@ -30,6 +31,8 @@ type SidebarProps = {
   conversations: Conversation[];
   activeConversationId: string;
   currentUser: PublicUser | null;
+  authChecking: boolean;
+  conversationsLoading: boolean;
   usageSummary: UsageSummary | null;
   usageLoading: boolean;
   themeValue: string;
@@ -58,6 +61,8 @@ export function Sidebar({
   conversations,
   activeConversationId,
   currentUser,
+  authChecking,
+  conversationsLoading,
   usageSummary,
   usageLoading,
   themeValue,
@@ -75,6 +80,13 @@ export function Sidebar({
   onDevModeChange,
   onOpenInspector,
 }: SidebarProps) {
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  const resolvedThemeValue = mounted ? themeValue : "system";
   const healthLabel = health.checking
     ? "检测连接中…"
     : health.error
@@ -113,41 +125,67 @@ export function Sidebar({
       <div className="sidebar-section-label">最近会话</div>
       <ScrollArea className="conversation-scroll">
         <ScrollAreaViewport className="conversation-viewport">
-          <ScrollAreaContent>
-            <ul className="conversation-list" aria-label="会话列表">
-              {conversations.map((conv) => {
-                const isActive =
-                  conv.id === activeConversationId && activeView === "chat";
-                const count = conv.messages.length || conv.messageCount || 0;
-                return (
-                  <li key={conv.id} className="conversation-row">
-                    <Button
-                      className={`conversation-item ${isActive ? "is-active" : ""}`}
-                      onClick={() => onSelectConversation(conv.id)}
+          <ScrollAreaContent className="conversation-scroll-content">
+            {authChecking || conversationsLoading ? (
+              <div
+                className="conversation-skeleton-list"
+                role="status"
+                aria-label="正在加载会话列表"
+              >
+                {["72%", "58%", "84%", "64%"].map((width, idx) => (
+                  <div key={idx} className="conversation-skeleton-item">
+                    <span className="skeleton-line" style={{ width }} />
+                    <span className="skeleton-line is-sm" style={{ width: "36%" }} />
+                  </div>
+                ))}
+              </div>
+            ) : conversations.length === 0 ? (
+              <div className="sidebar-empty-state">
+                <strong>暂无历史会话</strong>
+                <span>点击上方「新建对话」开始提问</span>
+              </div>
+            ) : (
+              <ul className="conversation-list" aria-label="会话列表">
+                {conversations.map((conv) => {
+                  const isActive =
+                    conv.id === activeConversationId && activeView === "chat";
+                  const count = conv.messages.length || conv.messageCount || 0;
+                  const showDelete = Boolean(currentUser && conv.persisted);
+                  return (
+                    <li
+                      key={conv.id}
+                      className={`conversation-row ${isActive ? "is-active" : ""} ${
+                        showDelete ? "has-delete" : ""
+                      }`}
                     >
-                      <span className="conversation-title">{conv.title}</span>
-                      <span className="conversation-meta">
-                        {count > 0
-                          ? `${count} 条消息`
-                          : devMode
-                            ? conv.model
-                            : "新对话"}
-                      </span>
-                    </Button>
-                    {currentUser && conv.persisted && (
                       <Button
-                        className="conversation-delete-btn"
-                        aria-label={`删除会话 ${conv.title}`}
-                        title="删除会话"
-                        onClick={() => onDeleteConversation(conv.id)}
+                        className={`conversation-item ${isActive ? "is-active" : ""}`}
+                        onClick={() => onSelectConversation(conv.id)}
                       >
-                        ×
+                        <span className="conversation-title">{conv.title}</span>
+                        <span className="conversation-meta">
+                          {count > 0
+                            ? `${count} 条消息`
+                            : devMode
+                              ? conv.model
+                              : "暂无消息"}
+                        </span>
                       </Button>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+                      {showDelete && (
+                        <Button
+                          className="conversation-delete-btn"
+                          aria-label={`删除会话 ${conv.title}`}
+                          title="删除会话"
+                          onClick={() => onDeleteConversation(conv.id)}
+                        >
+                          ×
+                        </Button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </ScrollAreaContent>
         </ScrollAreaViewport>
         <ScrollAreaScrollbar className="scroll-bar">
@@ -156,7 +194,19 @@ export function Sidebar({
       </ScrollArea>
 
       <div className="sidebar-footer">
-        {currentUser ? (
+        {authChecking ? (
+          <div
+            className="account-card is-loading"
+            role="status"
+            aria-label="正在恢复登录状态"
+          >
+            <span className="skeleton-circle" />
+            <div className="account-skeleton-lines">
+              <span className="skeleton-line" style={{ width: "56%" }} />
+              <span className="skeleton-line is-sm" style={{ width: "82%" }} />
+            </div>
+          </div>
+        ) : currentUser ? (
           <>
             <div className="account-card">
               <Avatar className="user-avatar">
@@ -217,7 +267,7 @@ export function Sidebar({
           <SegmentedControl
             className="theme-control"
             aria-label="主题模式"
-            value={themeValue}
+            value={resolvedThemeValue}
             onValueChange={(next) => {
               if (next === "light" || next === "dark" || next === "system") {
                 colorScheme.set(next);

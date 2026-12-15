@@ -95,11 +95,17 @@ export function WorkspaceShell() {
   const [ragEnabled, setRagEnabled] = useState(true);
   const [isStreaming, setIsStreaming] = useState(false);
   const [currentUser, setCurrentUser] = useState<PublicUser | null>(null);
+  const documentUserRef = useRef<string | null>(null);
+  documentUserRef.current = currentUser?.id ?? null;
+  const [authChecking, setAuthChecking] = useState(true);
+  const [conversationsLoading, setConversationsLoading] = useState(false);
+  const [loadingConversationId, setLoadingConversationId] = useState<string | null>(null);
   const [usageSummary, setUsageSummary] = useState<UsageSummary | null>(null);
   const [usageLoading, setUsageLoading] = useState(false);
   const [documents, setDocuments] = useState<KnowledgeDocument[]>([]);
   const [documentsLoading, setDocumentsLoading] = useState(false);
   const [memories, setMemories] = useState<UserMemory[]>([]);
+  const [memoriesLoading, setMemoriesLoading] = useState(false);
   const [resumingRunId, setResumingRunId] = useState<string | null>(null);
   const [registerOpen, setRegisterOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
@@ -187,6 +193,7 @@ export function WorkspaceShell() {
 
   const loadConversationMessages = useCallback(
     async (conversationId: string, trailingSystemMessage?: ChatMessage) => {
+      setLoadingConversationId(conversationId);
       try {
         const response = await fetch(
           `${API_BASE}/conversations/${conversationId}/messages`,
@@ -218,6 +225,10 @@ export function WorkspaceShell() {
         );
       } catch {
         // Ignore transient fetch errors while loading conversation history.
+      } finally {
+        setLoadingConversationId((prev) =>
+          prev === conversationId ? null : prev
+        );
       }
     },
     []
@@ -225,6 +236,7 @@ export function WorkspaceShell() {
 
   const loadConversations = useCallback(
     async (trailingSystemMessage?: ChatMessage) => {
+      setConversationsLoading(true);
       try {
         const response = await fetch(`${API_BASE}/conversations`, {
           credentials: "include",
@@ -242,12 +254,15 @@ export function WorkspaceShell() {
         void loadConversationMessages(firstId, trailingSystemMessage);
       } catch {
         // Ignore offline/initial probe errors.
+      } finally {
+        setConversationsLoading(false);
       }
     },
     [loadConversationMessages]
   );
 
   const loadDocuments = useCallback(async () => {
+    const requestedUser = documentUserRef.current;
     setDocumentsLoading(true);
     try {
       const response = await fetch(`${API_BASE}/documents`, {
@@ -256,7 +271,7 @@ export function WorkspaceShell() {
       });
       if (!response.ok) return;
       const result: ApiResult = sanitizeApiResult(await response.json());
-      if (Array.isArray(result.documents)) {
+      if (requestedUser === documentUserRef.current && Array.isArray(result.documents)) {
         setDocuments(result.documents);
       }
     } catch {
@@ -266,7 +281,18 @@ export function WorkspaceShell() {
     }
   }, []);
 
+  const hasProcessingDocuments = documents.some((doc) => doc.status === "pending" || doc.status === "processing");
+  useEffect(() => {
+    if (currentUser?.id) void loadDocuments();
+  }, [currentUser?.id, loadDocuments]);
+  useEffect(() => {
+    if (!currentUser || !hasProcessingDocuments) return;
+    const interval = window.setInterval(() => void loadDocuments(), 3000);
+    return () => window.clearInterval(interval);
+  }, [currentUser, hasProcessingDocuments, loadDocuments]);
+
   const loadMemories = useCallback(async () => {
+    setMemoriesLoading(true);
     try {
       const response = await fetch(`${API_BASE}/memories`, {
         credentials: "include",
@@ -279,6 +305,8 @@ export function WorkspaceShell() {
       }
     } catch {
       // Ignore offline/initial probe errors.
+    } finally {
+      setMemoriesLoading(false);
     }
   }, []);
 
@@ -298,6 +326,9 @@ export function WorkspaceShell() {
         const data: ApiResult = await response.json();
         if (!cancelled && data.user) {
           setCurrentUser(data.user);
+          setConversationsLoading(true);
+          setDocumentsLoading(true);
+          setMemoriesLoading(true);
           void fetchUsageSummary(false);
           void loadConversations();
           void loadDocuments();
@@ -305,6 +336,10 @@ export function WorkspaceShell() {
         }
       } catch {
         // Ignore offline/initial unauthenticated probe errors.
+      } finally {
+        if (!cancelled) {
+          setAuthChecking(false);
+        }
       }
     }
     void restoreSession();
@@ -1046,6 +1081,42 @@ export function WorkspaceShell() {
     }
   }
 
+  async function handleUploadFile(file: File): Promise<string | null> {
+    const requestedUser = documentUserRef.current;
+    const started = performance.now();
+    const body = new FormData();
+    body.append("file", file);
+    try {
+      const response = await fetch(`${API_BASE}/documents/upload`, {
+        method: "POST", credentials: "include", body,
+      });
+      const result: ApiResult = await response.json().catch(() => ({ detail: `上传失败（HTTP ${response.status}）` }));
+      if (requestedUser !== documentUserRef.current) return "账号已切换，请重新上传。";
+      handleRequestLogged({ id: createId("log"), method: "POST", path: "/documents/upload",
+        status: response.status, durationMs: Math.round(performance.now() - started),
+        timestamp: new Date().toISOString(), requestSummary: { filename: file.name, bytes: file.size }, result });
+      if (!response.ok || !result.document) return formatApiError(result, "文件上传失败。", response.headers.get("Retry-After"));
+      setDocuments((prev) => [result.document!, ...prev]);
+      return null;
+    } catch {
+      return "无法上传文件，请确认后端服务已启动。";
+    }
+  }
+
+  async function handleRetryDocument(documentId: string): Promise<string | null> {
+    const requestedUser = documentUserRef.current;
+    try {
+      const response = await fetch(`${API_BASE}/documents/${documentId}/retry`, { method: "POST", credentials: "include" });
+      const result: ApiResult = await response.json();
+      if (requestedUser !== documentUserRef.current) return "账号已切换。";
+      if (!response.ok || !result.document) return formatApiError(result, "重试失败。", response.headers.get("Retry-After"));
+      setDocuments((prev) => prev.map((doc) => doc.id === documentId ? result.document! : doc));
+      return null;
+    } catch {
+      return "无法连接服务，请稍后重试。";
+    }
+  }
+
   async function handleDeleteDocument(documentId: string): Promise<string | null> {
     const started = performance.now();
     try {
@@ -1213,6 +1284,8 @@ export function WorkspaceShell() {
             conversations={conversations}
             activeConversationId={activeConversation?.id ?? ""}
             currentUser={currentUser}
+            authChecking={authChecking}
+            conversationsLoading={conversationsLoading}
             usageSummary={usageSummary}
             usageLoading={usageLoading}
             themeValue={themeValue}
@@ -1235,6 +1308,16 @@ export function WorkspaceShell() {
             <ChatPanel
               conversation={activeConversation}
               currentUser={currentUser}
+              authChecking={authChecking}
+              messagesLoading={
+                conversationsLoading ||
+                (Boolean(activeConversation?.id) &&
+                  loadingConversationId === activeConversation?.id) ||
+                Boolean(
+                  activeConversation?.persisted &&
+                    !activeConversation.messagesLoaded
+                )
+              }
               ragEnabled={ragEnabled}
               devMode={devMode}
               draft={draft}
@@ -1255,6 +1338,7 @@ export function WorkspaceShell() {
             <KnowledgePanel
               key={`knowledge-${currentUser?.id ?? "guest"}`}
               currentUser={currentUser}
+              authChecking={authChecking}
               documents={documents}
               loading={documentsLoading}
               devMode={devMode}
@@ -1262,6 +1346,8 @@ export function WorkspaceShell() {
               onOpenLogin={() => setLoginOpen(true)}
               onOpenRegister={() => setRegisterOpen(true)}
               onUploadDocument={handleUploadDocument}
+              onUploadFile={handleUploadFile}
+              onRetryDocument={handleRetryDocument}
               onDeleteDocument={handleDeleteDocument}
               onSearchDocuments={handleSearchDocuments}
             />
@@ -1269,7 +1355,9 @@ export function WorkspaceShell() {
             <MemoryPanel
               key={`memory-${currentUser?.id ?? "guest"}`}
               currentUser={currentUser}
+              authChecking={authChecking}
               memories={memories}
+              loading={memoriesLoading}
               onBackToChat={() => setActiveView("chat")}
               onOpenLogin={() => setLoginOpen(true)}
               onOpenRegister={() => setRegisterOpen(true)}

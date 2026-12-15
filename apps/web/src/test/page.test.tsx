@@ -305,7 +305,10 @@ function setupFetch(
 }
 
 async function openRegisterDialog(person: ReturnType<typeof userEvent.setup>) {
-  await person.click(screen.getAllByRole("button", { name: "注册账号" })[0]);
+  const registerButtons = await screen.findAllByRole("button", {
+    name: "注册账号",
+  });
+  await person.click(registerButtons[0]);
   await screen.findByLabelText("昵称");
 }
 
@@ -527,7 +530,7 @@ test("logs in via dialog, loads token usage without exposing secrets, and logs o
   const person = userEvent.setup();
   render(<HomePage />);
 
-  await person.click(screen.getAllByRole("button", { name: "登录" })[0]);
+  await person.click((await screen.findAllByRole("button", { name: "登录" }))[0]);
   const dialog = await screen.findByRole("dialog", { name: "账号登录" });
   await person.type(within(dialog).getByLabelText("邮箱"), "learner@example.com");
   await person.type(
@@ -572,7 +575,7 @@ test("shows 429 rate-limit alert with Retry-After in login dialog", async () => 
   const person = userEvent.setup();
   render(<HomePage />);
 
-  await person.click(screen.getAllByRole("button", { name: "登录" })[0]);
+  await person.click((await screen.findAllByRole("button", { name: "登录" }))[0]);
   const dialog = await screen.findByRole("dialog", { name: "账号登录" });
   await person.type(within(dialog).getByLabelText("邮箱"), "learner@example.com");
   await person.type(
@@ -901,4 +904,36 @@ test("switching accounts clears the previous user's knowledge draft", async () =
   const draftB = await screen.findByLabelText("文档正文");
   expect((draftB as HTMLTextAreaElement).value).toBe("");
   expect(screen.queryByDisplayValue("A_PRIVATE_DRAFT")).toBeNull();
+});
+
+test("shows loading skeletons during initial session restore and settles into empty workspace", async () => {
+  let resolveAuth!: (res: Response) => void;
+  const authPromise = new Promise<Response>((resolve) => {
+    resolveAuth = resolve;
+  });
+  const fetcher = vi.fn(async (url: string | URL | Request) => {
+    if (String(url).endsWith("/auth/me")) {
+      return authPromise;
+    }
+    return new Response(
+      JSON.stringify({ status: "ok", checks: { postgres: "ok", redis: "ok" } }),
+      { status: 200 }
+    );
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  render(<HomePage />);
+
+  expect(screen.getByRole("status", { name: "正在恢复登录状态" })).toBeTruthy();
+  expect(screen.getByRole("status", { name: "正在加载会话列表" })).toBeTruthy();
+  expect(screen.getByRole("status", { name: "正在加载对话内容" })).toBeTruthy();
+  expect(screen.queryByText("未登录访客")).toBeNull();
+
+  resolveAuth(
+    new Response(JSON.stringify({ detail: "未登录" }), { status: 401 })
+  );
+
+  expect(await screen.findByText("未登录访客")).toBeTruthy();
+  expect(await screen.findByText("你好，今天想处理什么？")).toBeTruthy();
+  expect(screen.queryByRole("status", { name: "正在加载对话内容" })).toBeNull();
 });
