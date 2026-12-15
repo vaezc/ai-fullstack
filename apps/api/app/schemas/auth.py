@@ -47,6 +47,14 @@ class LoginRequest(BaseModel):
     def normalize_email(cls, value):
         return value.strip().lower() if isinstance(value, str) else value
 
+class UserProfileUpdate(BaseModel):
+    display_name: str = Field(min_length=1, max_length=100)
+
+    @field_validator("display_name", mode="before")
+    @classmethod
+    def strip_name(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
 
 class LoginResponse(BaseModel):
     user: UserRead

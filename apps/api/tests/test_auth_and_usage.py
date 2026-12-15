@@ -247,6 +247,38 @@ async def test_usage_summary_aggregates_and_isolates_by_user() -> None:
             f"rate_limit:api_usage:{id_b}",
         )
 
+async def test_update_current_user_profile() -> None:
+    user_payload = _new_user_payload()
+    user_id = ""
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # 1. 未登录调用应返回 401
+            unauth = await client.patch("/auth/me", json={"display_name": "新名字"})
+            assert unauth.status_code == 401
+
+            # 2. 注册并自动带上 HttpOnly auth cookie
+            reg = await client.post("/users", json=user_payload)
+            assert reg.status_code == 201
+            user_id = reg.json()["user"]["id"]
+
+            # 3. 空白昵称应被 Pydantic strip_name + min_length=1 拦成 422
+            blank = await client.patch("/auth/me", json={"display_name": "   "})
+            assert blank.status_code == 422
+
+            # 4. 正常更新（验证自动去空格 + 限流头 + 持久化）
+            updated = await client.patch("/auth/me", json={"display_name": "  新名字  "})
+            assert updated.status_code == 200
+            assert updated.json()["user"]["display_name"] == "新名字"
+            assert "x-ratelimit-remaining" in updated.headers
+
+            # 5. 重新 GET /auth/me，确认改动已真正 commit 落库
+            refreshed = await client.get("/auth/me")
+            assert refreshed.status_code == 200
+            assert refreshed.json()["user"]["display_name"] == "新名字"
+    finally:
+        await _cleanup_user(user_payload["email"])
+        if user_id:
+            await _cleanup_rate_limit_keys(f"rate_limit:api_usage:{user_id}")
 
 def test_validate_security_settings_rejects_default_secret_in_production() -> None:
     prod_default = Settings(app_env="production", jwt_secret=DEFAULT_DEV_JWT_SECRET)

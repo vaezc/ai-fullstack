@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import get_settings
-from app.core.deps import get_current_user
+from app.core.deps import get_current_user, require_authenticated_user
 from app.core.observability import record_step, trace_payload
 from app.core.rate_limit import make_ip_rate_limit
 from app.core.security import clear_auth_cookie, create_access_token, set_auth_cookie, verify_password
@@ -18,6 +18,7 @@ from app.schemas.auth import (
     LoginResponse,
     LogoutResponse,
     UserRead,
+    UserProfileUpdate,
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -72,6 +73,21 @@ async def read_current_user(
     current_user: Annotated[User, Depends(get_current_user)],
 ):
     """Return the currently authenticated user's public profile."""
+    return {
+        "user": UserRead.model_validate(current_user),
+        **trace_payload(),
+    }
+
+
+@router.patch("/me", response_model=CurrentUserResponse, response_model_exclude_none=True)
+async def update_current_user(
+    payload: UserProfileUpdate,
+    current_user: Annotated[User, Depends(require_authenticated_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+):
+    current_user.display_name = payload.display_name
+    await session.commit()
+    record_step("auth.update_succeeded")
     return {
         "user": UserRead.model_validate(current_user),
         **trace_payload(),
