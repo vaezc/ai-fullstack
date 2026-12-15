@@ -43,7 +43,8 @@ from app.services.llm import (
     resolve_provider,
     stream_chat_completion,
 )
-from app.services.rag import RAGError, build_rag_context, search_user_chunks
+from app.services.memory_writer import schedule_memory_consolidation
+from app.services.rag import RAGError, build_citation_preview, build_rag_context, search_user_chunks
 
 router = APIRouter(prefix="/conversations", tags=["chat"])
 
@@ -310,7 +311,10 @@ async def _assemble_prompt_context(
                         "filename": chunk.filename,
                         "chunk_index": chunk.chunk_index,
                         "score": chunk.score,
-                        "preview": chunk.content[:140],
+                        "preview": build_citation_preview(chunk),
+                        "page_number": chunk.page_number,
+                        "block_type": chunk.block_type,
+                        "bbox": chunk.bbox,
                     }
                     for chunk in matched_chunks
                 ]
@@ -551,6 +555,15 @@ async def _stream_and_persist_reply(
         return
 
     if not was_aborted and stream_error is None:
+        if provider != "mock" and full_content and assistant_message_id is not None:
+            schedule_memory_consolidation(
+                user_id=user_id,
+                conversation_id=conversation_id,
+                user_prompt=user_prompt,
+                assistant_reply=full_content,
+                model=final_model,
+                settings=settings,
+            )
         usage_payload = (
             {
                 "prompt_tokens": final_usage.prompt_tokens,

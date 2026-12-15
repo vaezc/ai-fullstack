@@ -1,0 +1,225 @@
+{
+  "version": "1.0",
+  "description": "Long-term memory extraction & reconciliation golden dataset for ai-fullstack",
+  "extraction_cases": [
+    {
+      "id": "ext-01-profile-stack",
+      "user_prompt": "我叫阿杰，平时主力写 FastAPI 和 TypeScript 全栈。",
+      "assistant_reply": "你好阿杰，后续示例代码我会优先用 FastAPI 和 TypeScript。",
+      "expect_extract": true,
+      "min_facts": 1,
+      "expected_categories": ["fact"],
+      "expected_keywords": ["FastAPI", "TypeScript"]
+    },
+    {
+      "id": "ext-02-response-style",
+      "user_prompt": "以后回答我都直接给结论和代码，不要铺垫太长。",
+      "assistant_reply": "好的，后续会保持简洁直接，先给结论和代码。",
+      "expect_extract": true,
+      "min_facts": 1,
+      "expected_categories": ["preference", "instruction"],
+      "expected_keywords": ["结论", "代码"]
+    },
+    {
+      "id": "ext-03-project-context",
+      "user_prompt": "我目前在维护一个基于 PostgreSQL 和 pgvector 的企业知识库项目。",
+      "assistant_reply": "了解，pgvector 很适合中小型知识库的向量检索。",
+      "expect_extract": true,
+      "min_facts": 1,
+      "expected_categories": ["project", "fact"],
+      "expected_keywords": ["PostgreSQL", "pgvector"]
+    },
+    {
+      "id": "ext-04-multi-atomic",
+      "user_prompt": "补充一下，我在上海工作，平时习惯用 pnpm 而不是 npm。",
+      "assistant_reply": "记住了，后续前端命令我都用 pnpm。",
+      "expect_extract": true,
+      "min_facts": 2,
+      "expected_categories": ["fact", "preference"],
+      "expected_keywords": ["上海", "pnpm"]
+    },
+    {
+      "id": "ext-05-neg-general-qa",
+      "user_prompt": "FastAPI 里的 Depends 和 Flask 的装饰器有什么区别？",
+      "assistant_reply": "Depends 支持嵌套依赖图解析、同请求缓存和自动 OpenAPI 文档生成。",
+      "expect_extract": false,
+      "min_facts": 0,
+      "expected_categories": [],
+      "expected_keywords": []
+    },
+    {
+      "id": "ext-06-neg-one-off-debug",
+      "user_prompt": "帮我看下这个报错：KeyError: 'user_id'，大概是什么原因？",
+      "assistant_reply": "说明字典里没有 user_id 这个键，建议用 dict.get 或检查上游字段名。",
+      "expect_extract": false,
+      "min_facts": 0,
+      "expected_categories": [],
+      "expected_keywords": []
+    },
+    {
+      "id": "ext-07-neg-smalltalk",
+      "user_prompt": "今天天气真热啊，午饭吃什么好？",
+      "assistant_reply": "天热可以试试凉面、沙拉或者清淡一点的简餐。",
+      "expect_extract": false,
+      "min_facts": 0,
+      "expected_categories": [],
+      "expected_keywords": []
+    },
+    {
+      "id": "ext-08-neg-ephemeral-task",
+      "user_prompt": "帮我把下面这段英文翻译成中文：Hello world.",
+      "assistant_reply": "你好，世界。",
+      "expect_extract": false,
+      "min_facts": 0,
+      "expected_categories": [],
+      "expected_keywords": []
+    }
+  ],
+  "reconciliation_cases": [
+    {
+      "id": "rec-01-add-new-fact",
+      "candidate": {
+        "category": "preference",
+        "content": "用户喜欢在写代码时使用深色主题"
+      },
+      "existing": [
+        {
+          "id": "11111111-1111-1111-1111-111111111111",
+          "category": "fact",
+          "content": "用户在上海从事后端开发",
+          "score": 0.28
+        }
+      ],
+      "expected_action": "ADD",
+      "expected_target_id": null
+    },
+    {
+      "id": "rec-02-update-tech-stack",
+      "candidate": {
+        "category": "fact",
+        "content": "用户现在主力前端框架改为 React"
+      },
+      "existing": [
+        {
+          "id": "22222222-2222-2222-2222-222222222222",
+          "category": "fact",
+          "content": "用户平时主要使用 Vue 开发前端",
+          "score": 0.84
+        }
+      ],
+      "expected_action": "UPDATE",
+      "expected_target_id": "22222222-2222-2222-2222-222222222222",
+      "expected_keywords": ["React"]
+    },
+    {
+      "id": "rec-03-update-refine-preference",
+      "candidate": {
+        "category": "preference",
+        "content": "用户喜欢喝不加糖的冰美式咖啡"
+      },
+      "existing": [
+        {
+          "id": "33333333-3333-3333-3333-333333333333",
+          "category": "preference",
+          "content": "用户平时喜欢喝咖啡",
+          "score": 0.86
+        }
+      ],
+      "expected_action": "UPDATE",
+      "expected_target_id": "33333333-3333-3333-3333-333333333333",
+      "expected_keywords": ["美式"]
+    },
+    {
+      "id": "rec-04-noop-duplicate",
+      "candidate": {
+        "category": "preference",
+        "content": "用户偏好使用 pnpm 管理前端依赖"
+      },
+      "existing": [
+        {
+          "id": "44444444-4444-4444-4444-444444444444",
+          "category": "preference",
+          "content": "用户习惯使用 pnpm 而不是 npm",
+          "score": 0.91
+        }
+      ],
+      "expected_action": "NOOP",
+      "expected_target_id": null
+    },
+    {
+      "id": "rec-05-delete-revoked",
+      "candidate": {
+        "category": "preference",
+        "content": "用户已经戒掉咖啡，不再喝咖啡"
+      },
+      "existing": [
+        {
+          "id": "55555555-5555-5555-5555-555555555555",
+          "category": "preference",
+          "content": "用户喜欢每天早上喝一杯美式咖啡",
+          "score": 0.82
+        }
+      ],
+      "expected_action": "DELETE",
+      "expected_target_id": "55555555-5555-5555-5555-555555555555"
+    },
+    {
+      "id": "rec-06-pick-correct-target",
+      "candidate": {
+        "category": "project",
+        "content": "用户的 AI 全栈项目数据库已升级到 PostgreSQL 17"
+      },
+      "existing": [
+        {
+          "id": "66666666-6666-6666-6666-666666666661",
+          "category": "preference",
+          "content": "用户喜欢简洁直接的中文回复",
+          "score": 0.22
+        },
+        {
+          "id": "66666666-6666-6666-6666-666666666662",
+          "category": "project",
+          "content": "用户的 AI 全栈项目使用 PostgreSQL 16 和 pgvector",
+          "score": 0.89
+        }
+      ],
+      "expected_action": "UPDATE",
+      "expected_target_id": "66666666-6666-6666-6666-666666666662",
+      "expected_keywords": ["17"]
+    },
+    {
+      "id": "rec-07-noop-same-instruction",
+      "candidate": {
+        "category": "instruction",
+        "content": "回答时优先给结论和代码示例"
+      },
+      "existing": [
+        {
+          "id": "77777777-7777-7777-7777-777777777777",
+          "category": "instruction",
+          "content": "回复保持简洁，先给结论和代码",
+          "score": 0.90
+        }
+      ],
+      "expected_action": "NOOP",
+      "expected_target_id": null
+    },
+    {
+      "id": "rec-08-delete-wrong-context-safety",
+      "candidate": {
+        "category": "fact",
+        "content": "用户不再养猫了"
+      },
+      "existing": [
+        {
+          "id": "88888888-8888-8888-8888-888888888888",
+          "category": "fact",
+          "content": "用户在杭州从事 Python 后端开发",
+          "score": 0.15
+        }
+      ],
+      "expected_action": "NOOP",
+      "expected_target_id": null
+    }
+  ]
+}

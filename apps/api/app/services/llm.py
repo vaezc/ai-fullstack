@@ -272,3 +272,80 @@ async def stream_chat_completion(
         http_client=http_client,
     ):
         yield chunk
+
+
+def _extract_json_object(raw_text: str) -> dict[str, Any] | None:
+    """Parse a JSON object from raw LLM text, tolerating fenced ```json code blocks."""
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        lines = cleaned.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        cleaned = "\n".join(lines).strip()
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError:
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start == -1 or end <= start:
+            return None
+        try:
+            parsed = json.loads(cleaned[start : end + 1])
+        except json.JSONDecodeError:
+            return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+async def complete_json(
+    *,
+    messages: list[dict[str, str]],
+    model: str,
+    settings: Settings,
+    temperature: float = 0.0,
+    http_client: httpx.AsyncClient | None = None,
+) -> dict[str, Any] | None:
+    """Call an OpenAI-compatible /chat/completions endpoint non-streaming and parse a JSON object."""
+    if resolve_provider(settings) == "mock":
+        return None
+
+    endpoint = f"{settings.llm_api_base.rstrip('/')}/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {settings.llm_api_key.strip()}",
+        "Content-Type": "application/json",
+    }
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+        "temperature": temperature,
+        "stream": False,
+        "response_format": {"type": "json_object"},
+    }
+
+    owns_client = http_client is None
+    is_local_host = urlparse(endpoint).hostname in {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
+    client = http_client or httpx.AsyncClient(
+        timeout=httpx.Timeout(min(settings.llm_timeout_seconds, 30.0), connect=10.0),
+        trust_env=not is_local_host,
+    )
+    try:
+        response = await client.post(endpoint, headers=headers, json=payload)
+        if response.status_code >= 400:
+            raise LLMError(f"上游大模型 JSON 调用失败（HTTP {response.status_code}）。")
+        data = response.json()
+        choices = data.get("choices")
+        if not isinstance(choices, list) or not choices:
+            return None
+        message = choices[0].get("message") if isinstance(choices[0], dict) else None
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, str) or not content.strip():
+            return None
+        return _extract_json_object(content)
+    except LLMError:
+        raise
+    except (httpx.HTTPError, ValueError) as exc:
+        raise LLMError(f"连接上游大模型失败（{exc.__class__.__name__}）。") from None
+    finally:
+        if owns_client:
+            await client.aclose()

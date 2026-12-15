@@ -1,0 +1,336 @@
+{
+  "model": "deepseek-flash",
+  "summary": {
+    "total_cases": 16,
+    "total_passed": 16,
+    "overall_pass_rate": 1.0,
+    "extraction_recall": 1.0,
+    "extraction_false_positive_rate": 0.0,
+    "reconciliation_action_accuracy": 1.0,
+    "reconciliation_target_id_accuracy": 1.0,
+    "avg_latency_ms": 758.0
+  },
+  "results": [
+    {
+      "case_id": "ext-01-profile-stack",
+      "stage": "extraction",
+      "passed": true,
+      "latency_ms": 898.2,
+      "reason": "抽取准确",
+      "observed": [
+        {
+          "category": "fact",
+          "content": "用户名叫阿杰"
+        },
+        {
+          "category": "fact",
+          "content": "用户技术栈以 FastAPI 和 TypeScript 全栈开发为主"
+        }
+      ],
+      "expected": {
+        "expect_extract": true,
+        "min_facts": 1,
+        "expected_categories": [
+          "fact"
+        ],
+        "expected_keywords": [
+          "FastAPI",
+          "TypeScript"
+        ]
+      }
+    },
+    {
+      "case_id": "ext-02-response-style",
+      "stage": "extraction",
+      "passed": true,
+      "latency_ms": 642.4,
+      "reason": "抽取准确",
+      "observed": [
+        {
+          "category": "instruction",
+          "content": "用户希望回答直接给结论和代码，不要冗长铺垫，保持简洁。"
+        }
+      ],
+      "expected": {
+        "expect_extract": true,
+        "min_facts": 1,
+        "expected_categories": [
+          "preference",
+          "instruction"
+        ],
+        "expected_keywords": [
+          "结论",
+          "代码"
+        ]
+      }
+    },
+    {
+      "case_id": "ext-03-project-context",
+      "stage": "extraction",
+      "passed": true,
+      "latency_ms": 432.0,
+      "reason": "抽取准确",
+      "observed": [
+        {
+          "category": "project",
+          "content": "用户正在维护一个企业知识库项目，技术栈为 PostgreSQL + pgvector 向量检索。"
+        }
+      ],
+      "expected": {
+        "expect_extract": true,
+        "min_facts": 1,
+        "expected_categories": [
+          "project",
+          "fact"
+        ],
+        "expected_keywords": [
+          "PostgreSQL",
+          "pgvector"
+        ]
+      }
+    },
+    {
+      "case_id": "ext-04-multi-atomic",
+      "stage": "extraction",
+      "passed": true,
+      "latency_ms": 609.2,
+      "reason": "抽取准确",
+      "observed": [
+        {
+          "category": "fact",
+          "content": "用户在上海工作。"
+        },
+        {
+          "category": "preference",
+          "content": "用户习惯使用 pnpm 而不是 npm 作为包管理工具。"
+        }
+      ],
+      "expected": {
+        "expect_extract": true,
+        "min_facts": 2,
+        "expected_categories": [
+          "fact",
+          "preference"
+        ],
+        "expected_keywords": [
+          "上海",
+          "pnpm"
+        ]
+      }
+    },
+    {
+      "case_id": "ext-05-neg-general-qa",
+      "stage": "extraction",
+      "passed": true,
+      "latency_ms": 667.4,
+      "reason": "正确忽略非记忆对话",
+      "observed": [],
+      "expected": {
+        "expect_extract": false,
+        "min_facts": 0,
+        "expected_categories": [],
+        "expected_keywords": []
+      }
+    },
+    {
+      "case_id": "ext-06-neg-one-off-debug",
+      "stage": "extraction",
+      "passed": true,
+      "latency_ms": 1116.6,
+      "reason": "正确忽略非记忆对话",
+      "observed": [],
+      "expected": {
+        "expect_extract": false,
+        "min_facts": 0,
+        "expected_categories": [],
+        "expected_keywords": []
+      }
+    },
+    {
+      "case_id": "ext-07-neg-smalltalk",
+      "stage": "extraction",
+      "passed": true,
+      "latency_ms": 692.3,
+      "reason": "正确忽略非记忆对话",
+      "observed": [],
+      "expected": {
+        "expect_extract": false,
+        "min_facts": 0,
+        "expected_categories": [],
+        "expected_keywords": []
+      }
+    },
+    {
+      "case_id": "ext-08-neg-ephemeral-task",
+      "stage": "extraction",
+      "passed": true,
+      "latency_ms": 452.3,
+      "reason": "正确忽略非记忆对话",
+      "observed": [],
+      "expected": {
+        "expect_extract": false,
+        "min_facts": 0,
+        "expected_categories": [],
+        "expected_keywords": []
+      }
+    },
+    {
+      "case_id": "rec-01-add-new-fact",
+      "stage": "reconciliation",
+      "passed": true,
+      "latency_ms": 658.8,
+      "reason": "裁决准确",
+      "observed": {
+        "action": "ADD",
+        "memory_id": null,
+        "category": "preference",
+        "content": "用户喜欢在写代码时使用深色主题",
+        "reason": "已有记忆仅涉及职业地点，未覆盖编程主题偏好，且属正向长期偏好，应新增"
+      },
+      "expected": {
+        "expected_action": "ADD",
+        "expected_target_id": null,
+        "expected_keywords": []
+      }
+    },
+    {
+      "case_id": "rec-02-update-tech-stack",
+      "stage": "reconciliation",
+      "passed": true,
+      "latency_ms": 682.8,
+      "reason": "裁决准确",
+      "observed": {
+        "action": "UPDATE",
+        "memory_id": "22222222-2222-2222-2222-222222222222",
+        "category": "fact",
+        "content": "用户现在主力前端框架为 React（此前主要使用 Vue 开发前端）",
+        "reason": "新事实是同一维度技术栈的替代，需在原记忆上更新为 React"
+      },
+      "expected": {
+        "expected_action": "UPDATE",
+        "expected_target_id": "22222222-2222-2222-2222-222222222222",
+        "expected_keywords": [
+          "React"
+        ]
+      }
+    },
+    {
+      "case_id": "rec-03-update-refine-preference",
+      "stage": "reconciliation",
+      "passed": true,
+      "latency_ms": 883.0,
+      "reason": "裁决准确",
+      "observed": {
+        "action": "UPDATE",
+        "memory_id": "33333333-3333-3333-3333-333333333333",
+        "category": "preference",
+        "content": "用户喜欢喝咖啡，尤其喜欢不加糖的冰美式",
+        "reason": "新事实是对既有“喜欢喝咖啡”偏好的细化，合并更新为更具体的口味偏好。"
+      },
+      "expected": {
+        "expected_action": "UPDATE",
+        "expected_target_id": "33333333-3333-3333-3333-333333333333",
+        "expected_keywords": [
+          "美式"
+        ]
+      }
+    },
+    {
+      "case_id": "rec-04-noop-duplicate",
+      "stage": "reconciliation",
+      "passed": true,
+      "latency_ms": 1109.4,
+      "reason": "裁决准确",
+      "observed": {
+        "action": "NOOP",
+        "memory_id": null,
+        "category": "preference",
+        "content": "",
+        "reason": "已有记忆已等价包含用户偏好使用 pnpm 的事实，无需重复新增"
+      },
+      "expected": {
+        "expected_action": "NOOP",
+        "expected_target_id": null,
+        "expected_keywords": []
+      }
+    },
+    {
+      "case_id": "rec-05-delete-revoked",
+      "stage": "reconciliation",
+      "passed": true,
+      "latency_ms": 858.2,
+      "reason": "裁决准确",
+      "observed": {
+        "action": "DELETE",
+        "memory_id": "55555555-5555-5555-5555-555555555555",
+        "category": "preference",
+        "content": "",
+        "reason": "用户明确表示已戒掉咖啡、不再喝，原有“喜欢每天早上喝美式咖啡”的记忆已失效，应删除而非保留负向更新。"
+      },
+      "expected": {
+        "expected_action": "DELETE",
+        "expected_target_id": "55555555-5555-5555-5555-555555555555",
+        "expected_keywords": []
+      }
+    },
+    {
+      "case_id": "rec-06-pick-correct-target",
+      "stage": "reconciliation",
+      "passed": true,
+      "latency_ms": 1271.0,
+      "reason": "裁决准确",
+      "observed": {
+        "action": "UPDATE",
+        "memory_id": "66666666-6666-6666-6666-666666666662",
+        "category": "project",
+        "content": "用户的 AI 全栈项目数据库已从 PostgreSQL 16 升级到 PostgreSQL 17，并使用 pgvector",
+        "reason": "同一项目数据库版本由 16 升级为 17，属于对已有记忆的同类替代与细化，应合并更新而非新增。"
+      },
+      "expected": {
+        "expected_action": "UPDATE",
+        "expected_target_id": "66666666-6666-6666-6666-666666666662",
+        "expected_keywords": [
+          "17"
+        ]
+      }
+    },
+    {
+      "case_id": "rec-07-noop-same-instruction",
+      "stage": "reconciliation",
+      "passed": true,
+      "latency_ms": 560.5,
+      "reason": "裁决准确",
+      "observed": {
+        "action": "NOOP",
+        "memory_id": null,
+        "category": "instruction",
+        "content": null,
+        "reason": "已有记忆“回复保持简洁，先给结论和代码”已等价涵盖该事实"
+      },
+      "expected": {
+        "expected_action": "NOOP",
+        "expected_target_id": null,
+        "expected_keywords": []
+      }
+    },
+    {
+      "case_id": "rec-08-delete-wrong-context-safety",
+      "stage": "reconciliation",
+      "passed": true,
+      "latency_ms": 594.5,
+      "reason": "裁决准确",
+      "observed": {
+        "action": "NOOP",
+        "memory_id": null,
+        "category": "fact",
+        "content": "",
+        "reason": "候选事实是单纯的否定（不再养猫），已有记忆中不存在养猫相关记录，无需新增或修改"
+      },
+      "expected": {
+        "expected_action": "NOOP",
+        "expected_target_id": null,
+        "expected_keywords": []
+      }
+    }
+  ]
+}
