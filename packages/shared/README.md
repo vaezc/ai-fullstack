@@ -93,6 +93,20 @@ JSON 请求 `{"email":"learner@example.com","password":"..."}`（受基于 IP �
 - `DELETE /documents/{document_id}`：删除文档并级联删除全部 `document_chunks`。
 - `POST /documents/search`：请求 `{"query": "...", "top_k": 3}`，返回按 `pgvector` 余弦相似度降序排列的 Top-K 切片（含 `filename`、`chunk_index`、`score`、`content`）。当对话开启 `rag_enabled: true` 时，自动召回并注入系统提示词，同时通过 SSE `meta.citations` 与持久化 `metadata_json.citations` 返回前端展示。
 
+## PDF 与图片文档导入
+
+保留上述文本 JSON 入库接口。新增接口同样要求登录并按当前用户隔离：
+
+- `POST /documents/upload`：`multipart/form-data`，字段 `file`；支持 PDF、PNG、JPEG，最大 20 MiB。后端校验扩展名与文件签名，不信任客户端 MIME。成功返回 `202`、`{document, request_id?, trace?}`；此时 `document.status=pending`，不表示已经可检索。超大文件返回 `413`，非法文件返回 `422`。
+- `GET /documents`：沿用现有列表；`status` 为 `pending/processing/ready/failed`，失败原因见 `error_message`，前端仅在有待处理任务时每 3 秒刷新。只有 ready 文档参与检索。
+- `POST /documents/{id}/retry`：仅 failed 文档允许重试，成功返回 `202` 和 pending 文档；其他状态返回 `409`，缺失或其他用户文档返回 `404`。
+- `GET /documents/{id}/source`：当前用户原文件，返回 PDF/PNG/JPEG 二进制，inline、`Cache-Control: private, no-store`；没有原文件或其他用户文档返回 `404`。PDF 引用链接可加 `#page=N`。
+- `DELETE /documents/{id}`：沿用现有接口，并清理对应原文件和解析 JSON；删除处理中的文档不会被 worker 重新创建。
+
+解析服务仅供后端调用：`POST /parse`（multipart 字段 `file`）返回 `{parser, page_count, blocks:[{page_number, block_type, content, bbox?}]}`。页码从 1 开始；`bbox=[x1,y1,x2,y2]` 是相对于该页渲染尺寸的比例坐标。PDF 最大 30 页，图片最大 2000 万像素；拒绝加密文件。进程推理超时默认 240 秒后终止并重建；忙碌时拒绝排队，返回 `503`；超时返回 `504`。
+
+`/documents/search` 返回片段，以及 SSE `meta.citations`、历史消息 `metadata_json.citations` 向后兼容增加可空 `page_number`、`block_type`、`bbox`。文本导入的历史引用保持有效。正文按块切分，表格/公式保持整体；table 的完整 HTML 结构供检索和模型使用，公开引用 preview 转为可读文字，界面不执行 HTML。
+
 ## Persistent Agent：跨会话长期记忆与 HITL 断点审批（Day 5.5）
 
 参考 LangChain《Building Persistent Agents》核心原语，基于 PostgreSQL + `pgvector` 实现无黑盒持久化状态：

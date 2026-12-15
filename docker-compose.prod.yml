@@ -37,7 +37,9 @@ services:
         condition: service_healthy
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    environment:
+    volumes:
+      - document_data:/data/documents
+    environment: &api_environment
       APP_ENV: production
       API_PORT: 8000
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
@@ -66,12 +68,54 @@ services:
       RAG_CHUNK_SIZE: ${RAG_CHUNK_SIZE:-500}
       RAG_CHUNK_OVERLAP: ${RAG_CHUNK_OVERLAP:-80}
       RAG_TOP_K: ${RAG_TOP_K:-3}
+      DOCUMENT_PARSER_URL: http://parser:8010
+      DOCUMENT_STORAGE_DIR: /data/documents
+      DOCUMENT_PARSER_TIMEOUT_SECONDS: ${DOCUMENT_PARSER_TIMEOUT_SECONDS:-300}
+      DOCUMENT_MAX_FILE_BYTES: ${DOCUMENT_MAX_FILE_BYTES:-20971520}
+      DOCUMENT_MAX_PAGES: ${DOCUMENT_MAX_PAGES:-30}
+      DOCUMENT_MAX_PARSED_CHARS: ${DOCUMENT_MAX_PARSED_CHARS:-1000000}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"]
       interval: 10s
       timeout: 5s
       start_period: 20s
       retries: 5
+
+  parser:
+    build: ./apps/parser
+    restart: unless-stopped
+    environment:
+      DOCUMENT_PARSER_BACKEND: ${DOCUMENT_PARSER_BACKEND:-structure}
+      DOCUMENT_PARSER_DEVICE: cpu
+      DOCUMENT_PARSER_PROCESS_TIMEOUT_SECONDS: ${DOCUMENT_PARSER_PROCESS_TIMEOUT_SECONDS:-240}
+      DOCUMENT_MAX_FILE_BYTES: ${DOCUMENT_MAX_FILE_BYTES:-20971520}
+      DOCUMENT_MAX_PAGES: ${DOCUMENT_MAX_PAGES:-30}
+    volumes:
+      - parser_models:/home/parser/.paddlex
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  document-worker:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    entrypoint: ["python", "-m", "app.document_worker"]
+    healthcheck:
+      disable: true
+    environment: *api_environment
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - document_data:/data/documents
+    depends_on:
+      api:
+        condition: service_healthy
+      parser:
+        condition: service_healthy
 
   web:
     build:
@@ -111,3 +155,5 @@ services:
 volumes:
   postgres_prod_data:
   redis_prod_data:
+  document_data:
+  parser_models:

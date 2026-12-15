@@ -1,4 +1,5 @@
 import hashlib
+import html
 import math
 import re
 import uuid
@@ -27,10 +28,21 @@ class RetrievedChunk:
     chunk_index: int
     content: str
     score: float
+    page_number: int | None = None
+    block_type: str | None = None
+    bbox: list[float] | None = None
 
 
 class RAGError(Exception):
     """Raised when document embedding or retrieval fails."""
+
+
+def build_citation_preview(chunk: RetrievedChunk, max_chars: int = 140) -> str:
+    content = chunk.content
+    if chunk.block_type == "table":
+        content = html.unescape(re.sub(r"<[^>]+>", " ", content))
+        content = " ".join(content.split())
+    return content[:max_chars]
 
 
 def resolve_embedding_provider(settings: Settings) -> EmbeddingProviderKind:
@@ -212,6 +224,7 @@ async def search_user_chunks(
             Document.filename,
             DocumentChunk.chunk_index,
             DocumentChunk.content,
+            DocumentChunk.metadata_json,
             distance_expr.label("distance"),
         )
         .join(Document, Document.id == DocumentChunk.document_id)
@@ -236,6 +249,9 @@ async def search_user_chunks(
                 chunk_index=int(row.chunk_index),
                 content=row.content,
                 score=score,
+                page_number=(row.metadata_json or {}).get("page_number"),
+                block_type=(row.metadata_json or {}).get("block_type"),
+                bbox=(row.metadata_json or {}).get("bbox"),
             )
         )
     return results, provider
@@ -246,6 +262,7 @@ def build_rag_context(chunks: list[RetrievedChunk]) -> str:
     sections = []
     for idx, item in enumerate(chunks, start=1):
         sections.append(
-            f"[{idx}] 来源：{item.filename}（片段 #{item.chunk_index}，相似度 {item.score:.2f}）\n{item.content}"
+            f"[{idx}] 来源：{item.filename}"
+            f"{f'（第 {item.page_number} 页）' if item.page_number else ''}\n{item.content}"
         )
     return "\n\n".join(sections)

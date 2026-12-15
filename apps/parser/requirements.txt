@@ -1,0 +1,7 @@
+paddleocr[doc-parser]==3.8.0
+paddlepaddle==3.3.1
+fastapi>=0.115
+uvicorn>=0.32
+python-multipart>=0.0.20
+pymupdf>=1.25
+pillow>=11

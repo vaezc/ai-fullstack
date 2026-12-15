@@ -38,6 +38,7 @@ COPY apps/api/alembic.ini ./alembic.ini
 COPY apps/api/entrypoint.sh ./entrypoint.sh
 
 RUN chmod +x /app/entrypoint.sh && chown -R appuser:appgroup /app
+RUN mkdir -p /data/documents && chown appuser:appgroup /data/documents
 
 USER appuser
 

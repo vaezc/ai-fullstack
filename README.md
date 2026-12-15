@@ -86,6 +86,47 @@ FROM users WHERE id = '响应中的用户 UUID';
 - 对话接口 `POST /conversations/{id}/messages/stream` 在 `rag_enabled: true` 时自动执行用户隔离的 Top-K 向量检索，将命中片段注入系统上下文，并通过 SSE `meta.citations` 与数据库 `metadata_json.citations` 返回引用来源。
 - 前端「知识库」面板支持 `.md`/`.txt` 文件上传与粘贴文本入库、文档列表管理与 `pgvector` 实时召回测试；对话页助手气泡下方直接展示本次命中的文档参考来源与相似度分数。
 
+## PDF 与图片知识库导入
+
+知识库支持 PDF、PNG/JPEG（最大20 MiB、PDF最多30页），保留 Markdown/TXT 与粘贴正文入口。文件由独立本地 PaddleOCR 服务解析，数据库 worker 持久化处理状态；就绪后可检索，回答引用显示页码并可查看原文件。处理失败可重试。详细接口见 [共享契约](packages/shared/README.md)，实测及边界见 [本轮验收记录](docs/handoffs/2026-12-14-document-parsing.md)。
+
+本地启动（先按上文安装 API/前端依赖和启动数据库；API 新增 `python-multipart`）：
+
+本机已有独立`ollama`容器时，可执行`docker start ollama`恢复向量服务，再用`docker exec ollama ollama list`核对`embeddinggemma-2`。本项目基础Compose只管理PostgreSQL/Redis，不会自动启动这个独立容器。
+
+```bash
+uv pip install --python apps/api/.venv/bin/python -e 'apps/api[dev]'
+uv venv --python 3.12 apps/parser/.venv
+uv pip install --python apps/parser/.venv/bin/python -r apps/parser/requirements.txt
+# 终端 1：只监听本机；首次解析会下载模型并初始化
+cd apps/parser
+.venv/bin/uvicorn server:app --host 127.0.0.1 --port 8010 --workers 1 --limit-concurrency 4
+# 终端 2：在 apps/api 启动 API（同上文）
+# 终端 3：与 API 使用同一份 .env、向量模型和原文件目录
+cd apps/api
+.venv/bin/python -m app.document_worker
+```
+
+以上目录切换按各独立终端相对仓库根目录执行。现有 `.venv` 可直接复用，不需重建。默认 PP-StructureV3 + CPU；切换解析方案可在启动 parser 前设置 `DOCUMENT_PARSER_BACKEND=vl`。实际测试版本为 PaddleOCR/PaddleX 3.8.0、PaddlePaddle 3.3.1；关闭 oneDNN 加速以规避本机观察到的不支持算子错误。CPU 解析可能需要几十秒，长文档可拆分处理。
+
+也可用 `docker compose -f docker-compose.yml -f docker-compose.ocr.yml up -d --build` 在 Docker 启动解析服务；开发环境 API 与 worker 仍在宿主机运行。生产 Compose 已包含 parser、worker 和私有共享文件卷；数据库迁移先由 API 启动入口完成。**API 与 worker 必须使用同一 embedding 服务和配置**；容器内的宿主服务地址应使用 `host.docker.internal`，不能填容器自己的 `localhost`。
+
+原文件和解析 JSON 默认保存在 `.data/documents`（已忽略 Git），可用 `DOCUMENT_STORAGE_DIR` 改成绝对私有目录；备份/恢复时数据库和该目录应成对保留。模型缓存独立于资料。解析服务不接受外部 URL，也不在生产编排中公开端口。相关配置见 `.env.example`。服务端推理默认240秒硬超时，API等待默认300秒；前者应短于后者。
+
+可复现的合成中文样本与比较：
+
+```bash
+apps/parser/.venv/bin/python apps/parser/benchmark.py structure
+apps/parser/.venv/bin/python apps/parser/benchmark.py vl
+apps/parser/.venv/bin/pytest apps/parser/test_server.py -q
+# API、parser、worker 均启动后：真实 HTTP 上传、检索、原文件逐字节回读
+apps/api/.venv/bin/python scripts/document_smoke.py
+# 可选：额外调用已配置的聊天模型进行一次真实问答
+apps/api/.venv/bin/python scripts/document_smoke.py --ask-model
+```
+
+结果位于 `.data/parser-evaluation`。样本为合成扫描 PDF、表格 PDF 和截图，不能视为真实合同、低清照片或所有版式的准确率评估；脚本只清理自己创建的测试账号和文件。浏览器测试辅助脚本 `scripts/serve_document_fixture.py` 仅在回环地址提供该合成 PDF，测试后应关闭。
+
 ## Day 5.5：Persistent Agent（跨会话长期记忆 + HITL 断点审批恢复）
 
 - 新增 `user_memories`（768 维 `pgvector` 跨会话长期记忆）与 `agent_runs`（持久化 Checkpoint 审批表）及迁移 `0003_persistent_agent`。

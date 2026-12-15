@@ -33,6 +33,12 @@ class DocumentResponse(BaseModel):
     trace: list[TraceStep] | None = None
 
 
+class DocumentAcceptedResponse(BaseModel):
+    document: DocumentRead
+    request_id: str | None = None
+    trace: list[TraceStep] | None = None
+
+
 class DocumentListResponse(BaseModel):
     documents: list[DocumentRead]
     request_id: str | None = None
@@ -58,6 +64,9 @@ class RetrievedChunkRead(BaseModel):
     chunk_index: int
     content: str
     score: float
+    page_number: int | None = None
+    block_type: str | None = None
+    bbox: list[float] | None = None
 
 
 class DocumentSearchResponse(BaseModel):

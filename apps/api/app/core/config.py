@@ -49,6 +49,12 @@ class Settings(BaseSettings):
     rag_chunk_overlap: int = 80
     rag_top_k: int = 3
     rag_max_file_bytes: int = 2 * 1024 * 1024
+    document_parser_url: str = "http://127.0.0.1:8010"
+    document_parser_timeout_seconds: float = 300.0
+    document_storage_dir: str = str(ROOT_ENV_FILE.parent / ".data" / "documents")
+    document_max_file_bytes: int = 20 * 1024 * 1024
+    document_max_pages: int = 30
+    document_max_parsed_chars: int = 1_000_000
 
     model_config = SettingsConfigDict(
         env_file=ROOT_ENV_FILE,
