@@ -98,7 +98,7 @@
 
 - 正式交接：`docs/handoffs/2026-12-10-quality-fixes.md`。仓库内文件持久保存在当前工作区，不再依赖 `/tmp`。
 - 旧入口：`/tmp/opencode/handoff-ai-fullstack-2026-12-10.md` 只指向正式文件，避免维护两份正文。
-- 导航：[docs/README.md](../README.md)。原审查报告和附件仍在 `docs/reviews/`。
+- 导航：[docs/README.md](../../README.md)。原审查报告和附件仍在 `docs/archive/reviews/`。
 - **当前 docs 仍未跟踪、未提交。** 将文档放入仓库目录不等于已经版本化；切换机器、克隆或 Git 推送不会自动带走它们。需要跨机器交接时，应明确纳入版本控制或单独交付正式文档、审查报告及所引用的必要附件。本次文档修订没有执行 git add/commit/push。
 
 ## 常用命令与技能
