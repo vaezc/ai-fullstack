@@ -5,6 +5,7 @@
 ## 面试与演示回顾
 
 - [面试回顾与项目复盘指南](interview-prep.md)：30 秒 / 2 分钟介绍话术、架构速查、高频深挖 Q&A、实测量化数据与 5 分钟现场演示 Checklist。
+- [云端低成本 24×7 部署指南](deploy-cloud.md)：Vercel + Zeabur/Railway + Neon (`pgvector`) + Upstash Redis 拆分部署步骤与环境变量清单。
 
 ## 归档说明
 

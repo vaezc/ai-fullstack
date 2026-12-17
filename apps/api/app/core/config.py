@@ -1,5 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -26,6 +28,7 @@ class Settings(BaseSettings):
     jwt_expire_minutes: int = 60
     auth_cookie_name: str = "access_token"
     auth_cookie_secure: bool = False
+    auth_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
 
     rate_limit_enabled: bool = True
     rate_limit_auth_requests: int = 10
@@ -65,6 +68,42 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def async_database_url(self) -> str:
+        return normalize_async_database_url(self.database_url)
+
+
+def normalize_async_database_url(raw_url: str) -> str:
+    """Normalize standard PostgreSQL URLs (e.g. Neon) for SQLAlchemy + asyncpg."""
+    url = raw_url.strip()
+    if url.startswith("postgres://"):
+        url = "postgresql+asyncpg://" + url[len("postgres://") :]
+    elif url.startswith("postgresql://"):
+        url = "postgresql+asyncpg://" + url[len("postgresql://") :]
+
+    parts = urlsplit(url)
+    if not parts.query:
+        return url
+
+    params: list[tuple[str, str]] = []
+    has_ssl = False
+    sslmode_value: str | None = None
+    for key, value in parse_qsl(parts.query, keep_blank_values=True):
+        lower_key = key.lower()
+        if lower_key == "channel_binding":
+            continue
+        if lower_key == "sslmode":
+            sslmode_value = value.lower()
+            continue
+        if lower_key == "ssl":
+            has_ssl = True
+        params.append((key, value))
+
+    if sslmode_value and not has_ssl and sslmode_value != "disable":
+        params.append(("ssl", sslmode_value))
+
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(params), parts.fragment))
 
 
 def validate_security_settings(settings: Settings) -> None:

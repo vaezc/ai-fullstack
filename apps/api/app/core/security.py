@@ -76,7 +76,7 @@ def set_auth_cookie(
         value=token,
         max_age=max_age,
         httponly=True,
-        samesite="lax",
+        samesite=s.auth_cookie_samesite,
         secure=s.auth_cookie_secure,
         path="/",
     )
@@ -91,7 +91,7 @@ def clear_auth_cookie(
     response.delete_cookie(
         key=s.auth_cookie_name,
         httponly=True,
-        samesite="lax",
+        samesite=s.auth_cookie_samesite,
         secure=s.auth_cookie_secure,
         path="/",
     )

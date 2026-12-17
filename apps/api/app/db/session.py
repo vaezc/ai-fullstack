@@ -9,7 +9,7 @@ from app.core.observability import record_step
 settings = get_settings()
 
 engine = create_async_engine(
-    settings.database_url,
+    settings.async_database_url,
     echo=settings.app_env == "development" and settings.db_echo,
     pool_pre_ping=True,
     hide_parameters=True,
