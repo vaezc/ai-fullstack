@@ -1,7 +1,8 @@
+name: ai-fullstack-dev
+
 services:
   postgres:
     image: pgvector/pgvector:pg16
-    container_name: ai-fullstack-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
@@ -19,7 +20,6 @@ services:
 
   redis:
     image: redis:7-alpine
-    container_name: ai-fullstack-redis
     restart: unless-stopped
     ports:
       - "${REDIS_PORT:-6379}:6379"

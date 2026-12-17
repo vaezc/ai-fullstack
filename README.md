@@ -126,7 +126,7 @@ JWT_SECRET="$(openssl rand -hex 32)" docker compose -f docker-compose.prod.yml u
 
 - 默认入口：`http://localhost:8080`（可通过 `NGINX_PORT` 调整）。
 - 编排包含 `postgres`、`redis`、`api`、`document-worker`、`parser`、`web`、`nginx`；`api` 入口自动执行 `alembic upgrade head` 后启动。
-- `api` 与 `document-worker` 共享 `document_data` 卷（容器内 `/data/documents`）；`parser` 模型缓存位于 `parser_models` 卷（`/home/parser/.paddlex`），且不对外暴露端口。
+- `api` 与 `document-worker` 共享 `document_data` 卷（容器内 `/data/documents`）；`parser` 模型缓存位于 `parser_models` 卷（`/home/parser/.paddlex`），且不对外暴露端口。首次解析会自动下载 PaddleOCR 模型，冷缓存下可能需要数分钟乃至更久（默认解析超时已放宽至 1800s）。
 
 ## 自动化测试与验证
 

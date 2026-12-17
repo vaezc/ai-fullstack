@@ -92,7 +92,7 @@ def run_isolated(content: bytes, filename: str) -> dict:
             _start_worker()
         _requests.put((content, filename), timeout=1)
         try:
-            state, result = _responses.get(timeout=float(os.getenv("DOCUMENT_PARSER_PROCESS_TIMEOUT_SECONDS", "240")))
+            state, result = _responses.get(timeout=float(os.getenv("DOCUMENT_PARSER_PROCESS_TIMEOUT_SECONDS", "1800")))
         except queue.Empty:
             # HTTP timeouts alone cannot stop CPU/C++ inference. Kill its process
             # so a stuck model does not block all following uploads indefinitely.

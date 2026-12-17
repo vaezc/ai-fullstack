@@ -42,7 +42,7 @@ async def main():
                 document_id = upload.json()["document"]["id"]
                 uploaded_ids.append(document_id)
                 document = None
-                for _ in range(160):
+                for _ in range(500):
                     await asyncio.sleep(3)
                     listing = await client.get("/documents")
                     assert listing.status_code == 200, listing.text
@@ -88,17 +88,22 @@ async def main():
         (ROOT / ".data" / "parser-evaluation" / "http-smoke-report.json").write_text(
             json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
         # Remove only the throwaway account created by this invocation.
+        # The smoke test may target a remote/containerized stack whose database is
+        # not reachable from the host via the local dev .env, so cleanup is best-effort.
         if user_id:
-            from sqlalchemy import delete
-            from app.db.session import async_session_factory, close_db
-            from app.models import User
-            from app.services.document_storage import remove_document_files
-            for document_id in uploaded_ids:
-                remove_document_files(uuid.UUID(user_id), uuid.UUID(document_id))
-            async with async_session_factory() as session:
-                await session.execute(delete(User).where(User.id == uuid.UUID(user_id), User.email == email))
-                await session.commit()
-            await close_db()
+            try:
+                from sqlalchemy import delete
+                from app.db.session import async_session_factory, close_db
+                from app.models import User
+                from app.services.document_storage import remove_document_files
+                for document_id in uploaded_ids:
+                    remove_document_files(uuid.UUID(user_id), uuid.UUID(document_id))
+                async with async_session_factory() as session:
+                    await session.execute(delete(User).where(User.id == uuid.UUID(user_id), User.email == email))
+                    await session.commit()
+                await close_db()
+            except Exception as exc:
+                print(f"[warn] cleanup skipped: {exc.__class__.__name__}: {exc}", file=sys.stderr)
 
 
 if __name__ == "__main__":
