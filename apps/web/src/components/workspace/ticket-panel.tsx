@@ -280,7 +280,7 @@ export function TicketPanel({
                       <div>
                         <h2>已提交工单（{tickets.length}）</h2>
                         <p>
-                          支持模拟 IT/HR 受理流转（待受理 → 处理中 → 已解决），完整记录在 PostgreSQL 业务表中。
+                          记录你提交的 IT / HR / 行政服务工单，支持跟踪与流转受理状态（待受理 → 处理中 → 已解决）。
                         </p>
                       </div>
                     </div>
@@ -292,27 +292,37 @@ export function TicketPanel({
                         暂无服务工单。你可以回到对话页，试试点击快捷提问让 AI 帮你草拟并审批提交第一张 IT 工单。
                       </p>
                     ) : (
-                      <ul className="doc-list">
+                      <ul className="ticket-list">
                         {tickets.map((ticket) => (
-                          <li key={ticket.id} className="doc-item">
-                            <div className="doc-item-main">
-                              <div className="doc-item-title-row">
-                                <strong>{ticket.title}</strong>
+                          <li key={ticket.id} className="ticket-item">
+                            <div className="ticket-item-main">
+                              <div className="ticket-header">
+                                <strong className="ticket-title">{ticket.title}</strong>
                                 <span className="model-chip">
                                   {ticket.ticket_no}
                                 </span>
+                                <span
+                                  className={`ticket-status-pill is-${ticket.status}`}
+                                >
+                                  状态：{STATUS_LABELS[ticket.status] ?? ticket.status}
+                                </span>
                               </div>
-                              <p className="doc-item-meta">
-                                {CATEGORY_LABELS[ticket.category] ?? ticket.category}
-                                {" · "}
-                                {PRIORITY_LABELS[ticket.priority] ?? ticket.priority}
-                                {" · "}
-                                状态：{STATUS_LABELS[ticket.status] ?? ticket.status}
-                                {ticket.agent_run_id ? " · 来源：AI 审批提单" : " · 来源：手动提交"}
-                              </p>
-                              <p className="doc-item-meta">{ticket.description}</p>
+                              <div className="ticket-meta-row">
+                                <span>
+                                  {CATEGORY_LABELS[ticket.category] ?? ticket.category}
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span>
+                                  {PRIORITY_LABELS[ticket.priority] ?? ticket.priority}
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span>
+                                  {ticket.agent_run_id ? "AI 审批提单" : "手动提交"}
+                                </span>
+                              </div>
+                              <p className="ticket-desc">{ticket.description}</p>
                             </div>
-                            <div className="doc-item-actions">
+                            <div className="ticket-actions">
                               {ticket.status === "open" && (
                                 <Button
                                   className="secondary-sm-btn"

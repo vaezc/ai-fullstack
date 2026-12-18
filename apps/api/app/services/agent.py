@@ -178,11 +178,15 @@ HITL_TOOLS_SCHEMA: list[dict[str, Any]] = [
                     },
                     "title": {
                         "type": "string",
-                        "description": "简明工单标题（不超过 60 字）。",
+                        "description": "简明工单标题（不超过 30 字，直奔主题，如「申请开通公司 VPN 权限」）。",
                     },
                     "description": {
                         "type": "string",
-                        "description": "工单详细诉求、故障现象或申请说明。",
+                        "description": (
+                            "用 1~3 句自然、简洁的中文客观描述员工实际诉求或故障现象，直接供 IT/HR 工程师阅读。"
+                            "严禁出现任何填空占位符（如【请填写姓名】、【请填写部门】、【出差/居家办公】、[待补充]）；"
+                            "严禁照抄公司制度条文或附带 [1]/[2] 等引用角标；未提及的信息直接省略，不要编造模板字段。"
+                        ),
                     },
                 },
                 "required": ["title", "description"],
@@ -228,7 +232,8 @@ def build_tool_proposal_from_call(tool_name: str, raw_arguments: str) -> ToolPro
         )
 
     if tool_name == "create_service_ticket":
-        description = str(parsed.get("description") or parsed.get("content") or "").strip()
+        raw_description = str(parsed.get("description") or parsed.get("content") or "").strip()
+        description = re.sub(r"\s*\[\d+\]", "", raw_description).strip()
         title = str(parsed.get("title") or "").strip() or _derive_ticket_title(description)
         if not description:
             description = title
