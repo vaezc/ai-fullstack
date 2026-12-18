@@ -30,6 +30,7 @@ import {
   type RecalledMemory,
   type RequestLogEntry,
   type RetrievedChunk,
+  type ServiceTicket,
   type TokenUsage,
   type TraceStep,
   type UsageSummary,
@@ -40,6 +41,7 @@ import { ChatPanel } from "./chat-panel";
 import { KnowledgePanel } from "./knowledge-panel";
 import { MemoryPanel } from "./memory-panel";
 import { Sidebar } from "./sidebar";
+import { TicketPanel } from "./ticket-panel";
 
 function createInitialConversation(): Conversation {
   return {
@@ -107,6 +109,8 @@ export function WorkspaceShell() {
   const [documentsLoading, setDocumentsLoading] = useState(false);
   const [memories, setMemories] = useState<UserMemory[]>([]);
   const [memoriesLoading, setMemoriesLoading] = useState(false);
+  const [tickets, setTickets] = useState<ServiceTicket[]>([]);
+  const [ticketsLoading, setTicketsLoading] = useState(false);
   const [resumingRunId, setResumingRunId] = useState<string | null>(null);
   const [registerOpen, setRegisterOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
@@ -315,6 +319,25 @@ export function WorkspaceShell() {
     }
   }, []);
 
+  const loadTickets = useCallback(async () => {
+    setTicketsLoading(true);
+    try {
+      const response = await fetch(`${API_BASE}/tickets`, {
+        credentials: "include",
+        cache: "no-store",
+      });
+      if (!response.ok) return;
+      const result: ApiResult = sanitizeApiResult(await response.json());
+      if (Array.isArray(result.tickets)) {
+        setTickets(result.tickets);
+      }
+    } catch {
+      // Ignore offline/initial probe errors.
+    } finally {
+      setTicketsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (devModeAllowed) {
       void checkHealth();
@@ -361,10 +384,12 @@ export function WorkspaceShell() {
           setConversationsLoading(true);
           setDocumentsLoading(true);
           setMemoriesLoading(true);
+          setTicketsLoading(true);
           void fetchUsageSummary(false);
           void loadConversations();
           void loadDocuments();
           void loadMemories();
+          void loadTickets();
         }
       } catch {
         // Ignore offline/initial unauthenticated probe errors.
@@ -378,7 +403,7 @@ export function WorkspaceShell() {
     return () => {
       cancelled = true;
     };
-  }, [fetchUsageSummary, loadConversations, loadDocuments, loadMemories]);
+  }, [fetchUsageSummary, loadConversations, loadDocuments, loadMemories, loadTickets]);
 
   const activeConversation = useMemo(
     () =>
@@ -892,6 +917,89 @@ export function WorkspaceShell() {
     void loadConversations(systemMsg);
     void loadDocuments();
     void loadMemories();
+    void loadTickets();
+  }
+
+  async function handleSeedSamples(): Promise<{
+    createdCount: number;
+    skippedCount: number;
+    error?: string;
+  }> {
+    try {
+      const response = await fetch(`${API_BASE}/documents/seed-samples`, {
+        method: "POST",
+        credentials: "include",
+      });
+      const result: ApiResult = sanitizeApiResult(await response.json());
+      if (!response.ok) {
+        return {
+          createdCount: 0,
+          skippedCount: 0,
+          error: formatApiError(result, "导入企业制度样板失败。"),
+        };
+      }
+      if (Array.isArray(result.documents) && result.documents.length > 0) {
+        setDocuments((prev) => [...result.documents!, ...prev]);
+      }
+      return {
+        createdCount: result.created_count ?? 0,
+        skippedCount: result.skipped_count ?? 0,
+      };
+    } catch {
+      return {
+        createdCount: 0,
+        skippedCount: 0,
+        error: "无法连接服务器导入样板文档，请稍后重试。",
+      };
+    }
+  }
+
+  async function handleCreateTicket(payload: {
+    category: "it_support" | "hr_service" | "admin_request";
+    priority: "low" | "normal" | "high" | "urgent";
+    title: string;
+    description: string;
+  }): Promise<string | null> {
+    try {
+      const response = await fetch(`${API_BASE}/tickets`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const result: ApiResult = sanitizeApiResult(await response.json());
+      if (!response.ok || !result.ticket) {
+        return formatApiError(result, "提交工单失败，请稍后重试。");
+      }
+      setTickets((prev) => [result.ticket!, ...prev]);
+      return null;
+    } catch {
+      return "无法连接服务器提交工单，请稍后重试。";
+    }
+  }
+
+  async function handleUpdateTicketStatus(
+    ticketId: string,
+    status: "open" | "in_progress" | "resolved" | "cancelled"
+  ): Promise<string | null> {
+    try {
+      const response = await fetch(`${API_BASE}/tickets/${ticketId}`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status }),
+      });
+      const result: ApiResult = sanitizeApiResult(await response.json());
+      if (!response.ok || !result.ticket) {
+        return formatApiError(result, "更新工单状态失败，请稍后重试。");
+      }
+      setTickets((prev) =>
+        prev.map((item) => (item.id === ticketId ? result.ticket! : item))
+      );
+      return null;
+    } catch {
+      return "无法连接服务器更新工单状态，请稍后重试。";
+    }
   }
 
   async function handleCreateMemory(content: string): Promise<string | null> {
@@ -1047,6 +1155,9 @@ export function WorkspaceShell() {
       }
       if (result.created_document) {
         setDocuments((prev) => [result.created_document!, ...prev]);
+      }
+      if (result.created_ticket) {
+        setTickets((prev) => [result.created_ticket!, ...prev]);
       }
     } catch {
       const targetConv = conversations.find((conv) =>
@@ -1285,6 +1396,7 @@ export function WorkspaceShell() {
       setUsageSummary(null);
       setDocuments([]);
       setMemories([]);
+      setTickets([]);
     }
   }
 
@@ -1305,6 +1417,7 @@ export function WorkspaceShell() {
             if (
               value === "chat" ||
               value === "knowledge" ||
+              value === "tickets" ||
               value === "memory"
             ) {
               setActiveView(value);
@@ -1326,6 +1439,11 @@ export function WorkspaceShell() {
             health={health}
             logCount={requestLogs.length}
             memoryCount={memories.length}
+            ticketCount={
+              tickets.filter(
+                (t) => t.status === "open" || t.status === "in_progress"
+              ).length
+            }
             onCreateConversation={() => void handleCreateConversation()}
             onSelectConversation={handleSelectConversation}
             onDeleteConversation={(id) => void handleDeleteConversation(id)}
@@ -1388,8 +1506,22 @@ export function WorkspaceShell() {
               onUploadDocument={handleUploadDocument}
               onUploadFile={handleUploadFile}
               onRetryDocument={handleRetryDocument}
+              onSeedSamples={handleSeedSamples}
               onDeleteDocument={handleDeleteDocument}
               onSearchDocuments={handleSearchDocuments}
+            />
+
+            <TicketPanel
+              key={`tickets-${currentUser?.id ?? "guest"}`}
+              currentUser={currentUser}
+              authChecking={authChecking}
+              tickets={tickets}
+              loading={ticketsLoading}
+              onBackToChat={() => setActiveView("chat")}
+              onOpenLogin={() => setLoginOpen(true)}
+              onOpenRegister={() => setRegisterOpen(true)}
+              onCreateTicket={handleCreateTicket}
+              onUpdateTicketStatus={handleUpdateTicketStatus}
             />
 
             <MemoryPanel

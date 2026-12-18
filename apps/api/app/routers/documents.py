@@ -346,3 +346,124 @@ async def search_documents(
         ],
         **trace_payload(),
     }
+
+
+ENTERPRISE_SAMPLE_DOCUMENTS: list[tuple[str, str]] = [
+    (
+        "企业IT服务与账号权限管理规范.md",
+        """# 企业 IT 服务与账号权限管理规范（2026 版）
+
+## 1. 远程接入与 VPN 权限
+- 正式员工因出差或居家办公需要访问内网（GitLab、ERP、测试环境）时，可申请开通公司 VPN 权限。
+- 申请条件：需由本人通过 IT 服务台提交工单，说明部门与业务用途；研发、运维与售后岗位默认 4 个工作小时内开通，其他岗位需直属主管审批。
+- 安全红线：严禁将 VPN 账号或 MFA 令牌外借；连续 90 天未使用将自动回收权限。
+
+## 2. 办公电脑与软件故障 SLA
+- 紧急故障（无法开机、蓝屏、账号被锁导致完全无法办公）：IT 工程师 **30 分钟内响应，2 小时内提供替代方案**。
+- 普通故障（外设异常、常规软件安装、打印机配置）：**4 个工作小时内响应，1 个工作日内解决**。
+- 付费商业软件（如 JetBrains、Figma、Adobe 等）采购需在 IT 工单中注明项目预算归属，单价超过 2000 元/年需部门总监审批。
+""",
+    ),
+    (
+        "员工休假与差旅报销管理制度.md",
+        """# 员工休假与差旅报销管理制度（2026 版）
+
+## 1. 年假与病假规定
+- 员工入职满 1 年享受法定带薪年假 5 天，司龄每满 1 年额外增加 1 天公司福利年假（上限 15 天）。
+- 病假超过 2 天（含）需在 HR 服务台提交工单并附二级及以上医院开具的诊断证明；未及时提交证明将按事假核算。
+- 在职证明、收入证明与社保参保记录可通过 HR 服务台在线提单，常规 **1 个工作日内**出具电子签章件。
+
+## 2. 差旅住宿与报销标准
+- 住宿报销上限（含税）：**一线城市（北上广深）650 元/晚**，新一线及省会城市 480 元/晚，其他城市 380 元/晚；超标部分需事前提交特批工单说明原因，否则由个人承担。
+- 市内交通与餐饮补贴：出差期间按 120 元/天定额发放餐补，市内打车凭电子发票与行程单实报实销。
+- 报销截止时间：员工须在**出差结束后的 15 个工作日内**提交报销单，跨自然季度逾期未报销需提交财务与 HR 联合特批工单。
+""",
+    ),
+]
+
+
+@router.post("/seed-samples", status_code=201)
+async def seed_enterprise_samples(
+    current_user: Annotated[User, Depends(require_authenticated_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Seed two realistic enterprise IT/HR policy documents into the user's knowledge base (idempotent)."""
+    settings = get_settings()
+    existing_names = set(
+        (
+            await session.execute(
+                select(Document.filename).where(Document.user_id == current_user.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    created_docs: list[DocumentRead] = []
+    skipped = 0
+    for filename, raw_content in ENTERPRISE_SAMPLE_DOCUMENTS:
+        if filename in existing_names:
+            skipped += 1
+            continue
+        chunks = chunk_text(
+            raw_content,
+            chunk_size=settings.rag_chunk_size,
+            chunk_overlap=settings.rag_chunk_overlap,
+        )
+        try:
+            vectors, embedding_provider = await embed_texts(chunks, settings)
+        except RAGError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from None
+
+        doc = Document(
+            user_id=current_user.id,
+            filename=filename,
+            content_type="text/markdown",
+            file_size=len(raw_content.encode("utf-8")),
+            status="ready",
+        )
+        session.add(doc)
+        await session.flush()
+        for idx, (chunk_str, vec) in enumerate(zip(chunks, vectors, strict=True)):
+            session.add(
+                DocumentChunk(
+                    document_id=doc.id,
+                    chunk_index=idx,
+                    content=chunk_str,
+                    token_count=estimate_tokens(chunk_str),
+                    embedding=vec,
+                    metadata_json={
+                        "filename": filename,
+                        "embedding_provider": embedding_provider,
+                        "source": "enterprise_sample",
+                    },
+                )
+            )
+        await session.flush()
+        created_docs.append(
+            DocumentRead(
+                id=doc.id,
+                filename=doc.filename,
+                content_type=doc.content_type,
+                file_size=doc.file_size,
+                status=doc.status,
+                error_message=doc.error_message,
+                chunk_count=len(chunks),
+                created_at=doc.created_at,
+                updated_at=doc.updated_at,
+            )
+        )
+
+    try:
+        await session.commit()
+    except (SQLAlchemyError, OSError):
+        await session.rollback()
+        raise HTTPException(status_code=503, detail="数据库暂时不可用，请稍后重试。") from None
+
+    record_step("rag.samples_seeded", statement=f"created={len(created_docs)} skipped={skipped}")
+    return {
+        "created_count": len(created_docs),
+        "skipped_count": skipped,
+        "documents": created_docs,
+        **trace_payload(),
+    }

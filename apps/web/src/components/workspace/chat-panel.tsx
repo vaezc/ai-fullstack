@@ -30,14 +30,14 @@ type SuggestedPrompt = {
 
 const SUGGESTED_PROMPTS: SuggestedPrompt[] = [
   {
-    prompt: "记住：我偏好先给结论，再用要点和表格简洁回答",
-  },
-  {
-    prompt: "结合我上传的知识库文档，总结其中的核心规则和注意事项",
+    prompt: "一线城市出差住宿标准是多少？报销最晚什么时候提交？",
     enableRag: true,
   },
   {
-    prompt: "用三点总结 Next.js + FastAPI + pgvector 构建 AI 全栈应用的关键架构取舍",
+    prompt: "帮我提一个 IT 工单：我的办公电脑无法连接公司 VPN，需要开通远程接入权限",
+  },
+  {
+    prompt: "记住：我是研发部员工，回答 IT/HR 问题时请先给结论再列办理步骤",
   },
 ];
 
@@ -69,12 +69,18 @@ function getInterruptTitle(interrupt: AgentInterrupt, devMode: boolean): string 
   }
 
   if (interrupt.status === "completed") {
+    if (interrupt.tool_name === "create_service_ticket") return "工单已提交";
     return interrupt.tool_name === "save_knowledge_note"
       ? "已保存到知识库"
       : "已保存为个人记忆";
   }
   if (interrupt.status === "rejected") {
-    return "已取消保存";
+    return interrupt.tool_name === "create_service_ticket"
+      ? "已取消提单"
+      : "已取消保存";
+  }
+  if (interrupt.tool_name === "create_service_ticket") {
+    return "确认提交企业服务工单？";
   }
   return interrupt.tool_name === "save_knowledge_note"
     ? "确认保存到知识库？"
@@ -87,6 +93,19 @@ function getInterruptDescription(
 ): string {
   if (devMode) {
     return interrupt.reason;
+  }
+  if (interrupt.tool_name === "create_service_ticket") {
+    const title = String(interrupt.tool_args?.title ?? "").trim();
+    const category = String(interrupt.tool_args?.category ?? "it_support");
+    const catLabel =
+      category === "hr_service"
+        ? "HR 服务"
+        : category === "admin_request"
+          ? "行政申请"
+          : "IT 支持";
+    return title
+      ? `工单类型：${catLabel} · 标题：「${title}」。请核对无误后确认提交，将正式写入工单台账。`
+      : "请核对工单信息无误后确认提交，将正式写入企业服务工单台账。";
   }
   if (interrupt.tool_name === "save_knowledge_note") {
     return "保存后可在后续对话中通过知识库检索引用。";
@@ -370,7 +389,10 @@ export function ChatPanel({
                                     ? "处理中…"
                                     : devMode
                                       ? "批准执行"
-                                      : "确认保存"}
+                                      : message.interrupt.tool_name ===
+                                          "create_service_ticket"
+                                        ? "确认提交工单"
+                                        : "确认保存"}
                                 </Button>
                                 <Button
                                   className="secondary-sm-btn"
@@ -384,7 +406,12 @@ export function ChatPanel({
                                     )
                                   }
                                 >
-                                  {devMode ? "拒绝" : "暂不保存"}
+                                  {devMode
+                                    ? "拒绝"
+                                    : message.interrupt.tool_name ===
+                                        "create_service_ticket"
+                                      ? "暂不提交"
+                                      : "暂不保存"}
                                 </Button>
                               </div>
                             )}

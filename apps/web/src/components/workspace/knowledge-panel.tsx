@@ -37,6 +37,11 @@ type KnowledgePanelProps = {
   onDeleteDocument: (documentId: string) => Promise<string | null>;
   onUploadFile: (file: File) => Promise<string | null>;
   onRetryDocument: (documentId: string) => Promise<string | null>;
+  onSeedSamples?: () => Promise<{
+    createdCount: number;
+    skippedCount: number;
+    error?: string;
+  }>;
   onSearchDocuments: (
     query: string
   ) => Promise<{ results: RetrievedChunk[]; provider: string; error?: string }>;
@@ -70,11 +75,13 @@ export function KnowledgePanel({
   onDeleteDocument,
   onUploadFile,
   onRetryDocument,
+  onSeedSamples,
   onSearchDocuments,
 }: KnowledgePanelProps) {
   const [filename, setFilename] = useState("notes.md");
   const [content, setContent] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [seeding, setSeeding] = useState(false);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
@@ -189,6 +196,27 @@ export function KnowledgePanel({
     if (error) setActionError(error);
   }
 
+  async function handleSeedSamplesClick() {
+    if (!onSeedSamples || seeding) return;
+    setSeeding(true);
+    setUploadError(null);
+    setUploadNotice(null);
+    try {
+      const outcome = await onSeedSamples();
+      if (outcome.error) {
+        setUploadError(outcome.error);
+      } else if (outcome.createdCount > 0) {
+        setUploadNotice(
+          `已导入 ${outcome.createdCount} 份企业 IT/HR 制度样板文档，现在可以直接回到对话页开启「知识库检索」提问。`
+        );
+      } else {
+        setUploadNotice("企业 IT/HR 制度样板文档已在你的知识库中，无需重复导入。");
+      }
+    } finally {
+      setSeeding(false);
+    }
+  }
+
   return (
     <TabsPanel className="stage-panel" value="knowledge">
       <header className="stage-header">
@@ -197,6 +225,15 @@ export function KnowledgePanel({
           {devMode && <span className="model-chip">pgvector · HNSW · 768d</span>}
         </div>
         <div className="stage-actions">
+          {currentUser && onSeedSamples && (
+            <Button
+              className="primary-sm-btn"
+              disabled={seeding || submitting}
+              onClick={() => void handleSeedSamplesClick()}
+            >
+              {seeding ? "正在导入制度…" : "一键导入企业 IT/HR 制度样板"}
+            </Button>
+          )}
           <Button className="secondary-sm-btn" onClick={onBackToChat}>
             返回对话
           </Button>

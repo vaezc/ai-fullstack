@@ -47,6 +47,60 @@ _NOTE_PATTERNS = [
     ),
 ]
 
+_TICKET_PATTERNS = [
+    re.compile(
+        r"^(?:(?:请|麻烦|可以|能不能|帮我|帮忙)\s*)*"
+        r"(?:提(?:交|起)?|创建|新建|发起|开)\s*(?:一个|一份|张)?\s*"
+        r"(?:(IT|HR|人事|行政)\s*)?(?:支持|服务|报修|申请|审批)?工单[:：,\s]*(.+)$",
+        re.IGNORECASE | re.DOTALL,
+    ),
+]
+
+TICKET_CATEGORY_LABELS = {
+    "it_support": "IT 支持",
+    "hr_service": "HR 服务",
+    "admin_request": "行政申请",
+}
+
+TICKET_PRIORITY_LABELS = {
+    "low": "低",
+    "normal": "普通",
+    "high": "高",
+    "urgent": "紧急",
+}
+
+
+def _infer_ticket_category(explicit: str | None, text: str) -> str:
+    raw = (explicit or "").strip().lower()
+    if raw in {"it", "it_support"}:
+        return "it_support"
+    if raw in {"hr", "人事", "hr_service"}:
+        return "hr_service"
+    if raw in {"行政", "admin", "admin_request"}:
+        return "admin_request"
+    lowered = text.lower()
+    if any(kw in lowered for kw in ("年假", "请假", "病假", "报销", "社保", "工资", "证明", "入职", "离职", "hr", "人事")):
+        return "hr_service"
+    if any(kw in lowered for kw in ("工位", "门禁", "快递", "会议室", "办公用品", "印章", "行政")):
+        return "admin_request"
+    return "it_support"
+
+
+def _infer_ticket_priority(text: str) -> str:
+    lowered = text.lower()
+    if any(kw in lowered for kw in ("紧急", "立刻", "马上", "瘫痪", "完全无法", "urgent")):
+        return "urgent"
+    if any(kw in lowered for kw in ("加急", "尽快", "无法连接", "故障", "报错", "蓝屏", "high")):
+        return "high"
+    return "normal"
+
+
+def _derive_ticket_title(description: str) -> str:
+    single_line = " ".join(description.split())
+    first_clause = re.split(r"[。！？!?；;\n]", single_line, maxsplit=1)[0].strip()
+    candidate = first_clause or single_line
+    return candidate[:60] if len(candidate) <= 60 else f"{candidate[:58]}…"
+
 
 HITL_TOOLS_SCHEMA: list[dict[str, Any]] = [
     {
@@ -99,6 +153,42 @@ HITL_TOOLS_SCHEMA: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "create_service_ticket",
+            "description": (
+                "当员工明确要求提交 IT 支持、HR 人事服务或行政申请工单（如申请 VPN 权限、"
+                "电脑报修、软件开通、开具在职证明、报销异常处理、门禁/工位申请等）时调用，"
+                "用于生成结构化工单草稿并经员工人工复核批准后落库。"
+                "纯制度咨询不要调用。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "category": {
+                        "type": "string",
+                        "enum": ["it_support", "hr_service", "admin_request"],
+                        "description": "工单分类：it_support（IT 支持）、hr_service（HR 服务）、admin_request（行政申请）。",
+                    },
+                    "priority": {
+                        "type": "string",
+                        "enum": ["low", "normal", "high", "urgent"],
+                        "description": "优先级：low、normal、high、urgent。",
+                    },
+                    "title": {
+                        "type": "string",
+                        "description": "简明工单标题（不超过 60 字）。",
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "工单详细诉求、故障现象或申请说明。",
+                    },
+                },
+                "required": ["title", "description"],
+            },
+        },
+    },
 ]
 
 
@@ -135,6 +225,31 @@ def build_tool_proposal_from_call(tool_name: str, raw_arguments: str) -> ToolPro
             tool_args={"filename": filename, "content": content[:4000]},
             reason="模型建议将内容切片并写入 pgvector 知识库（documents），持久化前需经你审批。",
             summary_text=f"模型建议将以下笔记写入知识库（{filename}）：「{content[:120]}」",
+        )
+
+    if tool_name == "create_service_ticket":
+        description = str(parsed.get("description") or parsed.get("content") or "").strip()
+        title = str(parsed.get("title") or "").strip() or _derive_ticket_title(description)
+        if not description:
+            description = title
+        if not title:
+            return None
+        category = _infer_ticket_category(str(parsed.get("category") or ""), f"{title} {description}")
+        priority = str(parsed.get("priority") or "").strip().lower()
+        if priority not in {"low", "normal", "high", "urgent"}:
+            priority = _infer_ticket_priority(f"{title} {description}")
+        cat_label = TICKET_CATEGORY_LABELS[category]
+        pri_label = TICKET_PRIORITY_LABELS[priority]
+        return ToolProposal(
+            tool_name="create_service_ticket",
+            tool_args={
+                "category": category,
+                "priority": priority,
+                "title": title[:200],
+                "description": description[:4000],
+            },
+            reason="提交企业内部服务工单（service_tickets）将触发人工受理流转，提交前请核对工单信息并确认。",
+            summary_text=f"准备提交【{cat_label} · {pri_label}优先级】工单：「{title[:80]}」",
         )
 
     return None
@@ -191,6 +306,29 @@ def detect_hitl_tool_proposal(user_text: str) -> ToolProposal | None:
                     tool_args={"filename": "agent-note.md", "content": note_body[:4000]},
                     reason="向 pgvector 知识库（documents）写入新文档属于持久化操作，已暂停并等待你的审批。",
                     summary_text=f"计划将以下笔记切片并写入知识库（agent-note.md）：「{note_body[:120]}」",
+                )
+
+    for pattern in _TICKET_PATTERNS:
+        match = pattern.match(trimmed)
+        if match:
+            explicit_cat = match.group(1)
+            ticket_desc = match.group(2).strip()
+            if ticket_desc:
+                category = _infer_ticket_category(explicit_cat, ticket_desc)
+                priority = _infer_ticket_priority(ticket_desc)
+                title = _derive_ticket_title(ticket_desc)
+                cat_label = TICKET_CATEGORY_LABELS[category]
+                pri_label = TICKET_PRIORITY_LABELS[priority]
+                return ToolProposal(
+                    tool_name="create_service_ticket",
+                    tool_args={
+                        "category": category,
+                        "priority": priority,
+                        "title": title[:200],
+                        "description": ticket_desc[:4000],
+                    },
+                    reason="提交企业内部服务工单（service_tickets）属于正式业务单据写入，已暂停并等待你核对确认。",
+                    summary_text=f"准备提交【{cat_label} · {pri_label}优先级】工单：「{title[:80]}」",
                 )
 
     return None

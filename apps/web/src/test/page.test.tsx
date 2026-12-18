@@ -1052,3 +1052,112 @@ test("shows cloud-demo degradation notice when backend disables async PDF/image 
   const fileInput = document.querySelector('input[type="file"]');
   expect(fileInput?.getAttribute("accept")).not.toContain(".pdf");
 });
+
+test("seeds enterprise IT/HR sample documents and manages service tickets in ticket desk tab", async () => {
+  const sampleTicket = {
+    id: "ticket-1",
+    ticket_no: "TK-20261218-AB12",
+    category: "it_support",
+    priority: "high",
+    title: "开通公司内网 VPN 权限",
+    description: "居家办公需要访问 GitLab 与测试环境。",
+    status: "open",
+    agent_run_id: "run-1",
+    created_at: "2026-12-18T02:00:00Z",
+    updated_at: "2026-12-18T02:00:00Z",
+  };
+  const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    const target = String(url);
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (target.endsWith("/auth/config")) {
+      return new Response(
+        JSON.stringify({
+          invite_code_required: false,
+          document_async_upload_enabled: false,
+        }),
+        { status: 200 }
+      );
+    }
+    if (target.endsWith("/auth/me")) {
+      return new Response(JSON.stringify({ user: mockUser }), { status: 200 });
+    }
+    if (target.endsWith("/documents/seed-samples") && method === "POST") {
+      return new Response(
+        JSON.stringify({
+          created_count: 2,
+          skipped_count: 0,
+          documents: [
+            {
+              id: "doc-sample-1",
+              filename: "企业IT服务与账号权限管理规范.md",
+              content_type: "text/markdown",
+              file_size: 512,
+              status: "ready",
+              chunk_count: 2,
+              created_at: "2026-12-18T02:00:00Z",
+              updated_at: "2026-12-18T02:00:00Z",
+            },
+          ],
+        }),
+        { status: 201 }
+      );
+    }
+    if (target.endsWith("/documents")) {
+      return new Response(JSON.stringify({ documents: [] }), { status: 200 });
+    }
+    if (target.endsWith("/tickets") && method === "GET") {
+      return new Response(JSON.stringify({ tickets: [sampleTicket] }), {
+        status: 200,
+      });
+    }
+    if (target.endsWith("/tickets/ticket-1") && method === "PATCH") {
+      return new Response(
+        JSON.stringify({
+          ticket: { ...sampleTicket, status: "resolved" },
+        }),
+        { status: 200 }
+      );
+    }
+    if (target.endsWith("/conversations")) {
+      return new Response(JSON.stringify({ conversations: [] }), { status: 200 });
+    }
+    if (target.endsWith("/memories")) {
+      return new Response(JSON.stringify({ memories: [] }), { status: 200 });
+    }
+    if (target.endsWith("/usage/summary")) {
+      return new Response(
+        JSON.stringify({
+          summary: {
+            request_count: 0,
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            total_tokens: 0,
+            by_model: [],
+          },
+        }),
+        { status: 200 }
+      );
+    }
+    return new Response(
+      JSON.stringify({ status: "ok", checks: { postgres: "ok", redis: "ok" } }),
+      { status: 200 }
+    );
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  const person = userEvent.setup();
+  render(<HomePage />);
+
+  await person.click(screen.getByRole("tab", { name: "知识库" }));
+  await person.click(
+    await screen.findByRole("button", { name: "一键导入企业 IT/HR 制度样板" })
+  );
+  expect(await screen.findByText(/已导入 2 份企业 IT\/HR 制度样板文档/)).toBeTruthy();
+
+  await person.click(screen.getByRole("tab", { name: /工单/ }));
+  expect(await screen.findByText("TK-20261218-AB12")).toBeTruthy();
+  expect(screen.getByText("开通公司内网 VPN 权限")).toBeTruthy();
+
+  await person.click(screen.getByRole("button", { name: "标记已解决" }));
+  expect(await screen.findByText(/状态：已解决/)).toBeTruthy();
+});

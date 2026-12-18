@@ -83,7 +83,7 @@
 
 .nav-tabs {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 3px;
   padding: 3px;
   border: 1px solid var(--border-subtle);
@@ -1249,6 +1249,16 @@
   gap: 5px;
   font-size: 13px;
   font-weight: 500;
+}
+
+.knowledge-field select,
+.knowledge-field textarea {
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
 }
 
 .knowledge-textarea {

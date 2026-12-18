@@ -41,6 +41,7 @@ type SidebarProps = {
   health: HealthSnapshot;
   logCount: number;
   memoryCount: number;
+  ticketCount?: number;
   onCreateConversation: () => void;
   onSelectConversation: (conversationId: string) => void;
   onDeleteConversation: (conversationId: string) => void;
@@ -72,6 +73,7 @@ export function Sidebar({
   health,
   logCount,
   memoryCount,
+  ticketCount = 0,
   onCreateConversation,
   onSelectConversation,
   onDeleteConversation,
@@ -118,6 +120,9 @@ export function Sidebar({
         </TabsTab>
         <TabsTab className="nav-tab" value="knowledge">
           知识库
+        </TabsTab>
+        <TabsTab className="nav-tab" value="tickets">
+          工单{ticketCount > 0 ? ` (${ticketCount})` : ""}
         </TabsTab>
         <TabsTab className="nav-tab" value="memory">
           记忆{memoryCount > 0 ? ` (${memoryCount})` : ""}

@@ -14,9 +14,11 @@ from app.main import app
 from app.routers.auth import read_auth_config
 from app.routers.chat import stream_message
 from app.routers.documents import upload_document
+from app.routers.tickets import generate_ticket_no
 from app.routers.users import create_user
 from app.schemas.auth import UserCreate
 from app.schemas.chat import ChatStreamRequest
+from app.services.agent import build_tool_proposal_from_call, detect_hitl_tool_proposal
 from app.services.llm import _stream_openai_compatible
 
 
@@ -241,3 +243,38 @@ async def test_stream_openai_compatible_sends_max_tokens_when_configured():
             )
         ]
         assert "max_tokens" not in captured_payloads[-1]
+
+
+def test_detect_and_build_enterprise_service_ticket_proposal():
+    proposal = detect_hitl_tool_proposal(
+        "帮我提一个 IT 工单：我的办公电脑无法连接公司 VPN，需要开通远程接入权限"
+    )
+    assert proposal is not None
+    assert proposal.tool_name == "create_service_ticket"
+    assert proposal.tool_args["category"] == "it_support"
+    assert proposal.tool_args["priority"] == "high"
+    assert "VPN" in proposal.tool_args["title"]
+
+    hr_proposal = detect_hitl_tool_proposal("请帮我提交工单：需要开具在职证明用于办理签证")
+    assert hr_proposal is not None
+    assert hr_proposal.tool_args["category"] == "hr_service"
+
+    from_call = build_tool_proposal_from_call(
+        "create_service_ticket",
+        json.dumps(
+            {
+                "category": "admin_request",
+                "priority": "normal",
+                "title": "申请新工位门禁权限",
+                "description": "调岗至 5 楼研发区，需要开通门禁卡权限。",
+            },
+            ensure_ascii=False,
+        ),
+    )
+    assert from_call is not None
+    assert from_call.tool_name == "create_service_ticket"
+    assert from_call.tool_args["category"] == "admin_request"
+
+    ticket_no = generate_ticket_no()
+    assert ticket_no.startswith("TK-")
+    assert len(ticket_no) == 16

@@ -11,7 +11,8 @@ from app.core.config import get_settings
 from app.core.deps import require_authenticated_user
 from app.core.observability import record_step, trace_payload
 from app.db.session import get_db
-from app.models import AgentRun, Conversation, Document, DocumentChunk, Message, User, UserMemory
+from app.models import AgentRun, Conversation, Document, DocumentChunk, Message, ServiceTicket, User, UserMemory
+from app.routers.tickets import generate_ticket_no
 from app.schemas.agent import (
     AgentResumeRequest,
     AgentResumeResponse,
@@ -25,6 +26,8 @@ from app.schemas.agent import (
 )
 from app.schemas.chat import MessageRead
 from app.schemas.document import DocumentRead
+from app.schemas.ticket import ServiceTicketRead
+from app.services.agent import TICKET_CATEGORY_LABELS, TICKET_PRIORITY_LABELS
 from app.services.llm import estimate_tokens
 from app.services.rag import RAGError, chunk_text, embed_texts
 
@@ -193,6 +196,7 @@ async def resume_agent_run(
 
     created_memory: MemoryRead | None = None
     created_document: DocumentRead | None = None
+    created_ticket: ServiceTicketRead | None = None
 
     if payload.decision == "rejected":
         run.status = "rejected"
@@ -295,6 +299,47 @@ async def resume_agent_run(
             reply_content = (
                 f"已批准并从断点恢复执行：笔记已切片（{len(chunks)} 块）并写入 `pgvector` 知识库 `{filename}`。"
             )
+        elif tool_name == "create_service_ticket":
+            category = str(tool_args.get("category") or "it_support")
+            if category not in {"it_support", "hr_service", "admin_request"}:
+                category = "it_support"
+            priority = str(tool_args.get("priority") or "normal")
+            if priority not in {"low", "normal", "high", "urgent"}:
+                priority = "normal"
+            title = str(tool_args.get("title") or "").strip()[:200]
+            description = str(tool_args.get("description") or tool_args.get("content") or "").strip()[:4000]
+            if not title or not description:
+                raise HTTPException(status_code=422, detail="工单标题或详细说明不能为空。")
+
+            ticket = ServiceTicket(
+                ticket_no=generate_ticket_no(),
+                user_id=current_user.id,
+                conversation_id=run.conversation_id,
+                agent_run_id=run.id,
+                category=category,
+                priority=priority,
+                title=title,
+                description=description,
+                status="open",
+                metadata_json={"source": "agent_hitl", "run_id": str(run.id)},
+            )
+            session.add(ticket)
+            await session.flush()
+            created_ticket = ServiceTicketRead.model_validate(ticket)
+            cat_label = TICKET_CATEGORY_LABELS.get(category, category)
+            pri_label = TICKET_PRIORITY_LABELS.get(priority, priority)
+            run.status = "completed"
+            run.decision = "approved"
+            run.pending_tool_args = tool_args
+            run.result_summary = f"已提交工单 {ticket.ticket_no}（{cat_label}）：{title}"
+            reply_content = (
+                f"已确认并正式提交企业服务工单：\n"
+                f"- **工单编号**：`{ticket.ticket_no}`\n"
+                f"- **工单类型**：{cat_label}（优先级：{pri_label}）\n"
+                f"- **工单标题**：{title}\n"
+                f"- **当前状态**：待受理\n\n"
+                f"你可以在左侧「工单」台账中随时查看进度或模拟流转状态。"
+            )
         else:
             raise HTTPException(status_code=400, detail=f"不支持的工具类型：{tool_name}")
 
@@ -353,5 +398,6 @@ async def resume_agent_run(
         "message": MessageRead.model_validate(result_message),
         "created_memory": created_memory,
         "created_document": created_document,
+        "created_ticket": created_ticket,
         **trace_payload(),
     }

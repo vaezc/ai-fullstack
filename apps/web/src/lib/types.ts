@@ -8,7 +8,7 @@ export function isDevModeAllowed(): boolean {
   return process.env.NODE_ENV !== "production";
 }
 
-export type ViewMode = "chat" | "knowledge" | "memory";
+export type ViewMode = "chat" | "knowledge" | "tickets" | "memory";
 
 export type TraceStep = {
   event: string;
@@ -97,6 +97,20 @@ export type UserMemory = {
   updated_at: string;
 };
 
+export type ServiceTicket = {
+  id: string;
+  ticket_no: string;
+  category: "it_support" | "hr_service" | "admin_request" | string;
+  priority: "low" | "normal" | "high" | "urgent" | string;
+  title: string;
+  description: string;
+  status: "open" | "in_progress" | "resolved" | "cancelled" | string;
+  conversation_id?: string | null;
+  agent_run_id?: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
 export type RecalledMemory = {
   id: string;
   category: string;
@@ -169,6 +183,11 @@ export type ApiResult = {
   run?: AgentRun;
   created_memory?: UserMemory | null;
   created_document?: KnowledgeDocument | null;
+  created_ticket?: ServiceTicket | null;
+  ticket?: ServiceTicket;
+  tickets?: ServiceTicket[];
+  created_count?: number;
+  skipped_count?: number;
   embedding_provider?: string;
   ok?: boolean;
   detail?: string | ValidationDetail[];

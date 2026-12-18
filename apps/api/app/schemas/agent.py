@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.schemas.chat import MessageRead
 from app.schemas.common import TraceStep
 from app.schemas.document import DocumentRead
+from app.schemas.ticket import ServiceTicketRead
 
 MemoryCategory = Literal["preference", "fact", "project", "instruction"]
 
@@ -77,5 +78,6 @@ class AgentResumeResponse(BaseModel):
     message: MessageRead
     created_memory: MemoryRead | None = None
     created_document: DocumentRead | None = None
+    created_ticket: ServiceTicketRead | None = None
     request_id: str | None = None
     trace: list[TraceStep] | None = None
