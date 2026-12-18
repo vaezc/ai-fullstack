@@ -327,6 +327,7 @@ async function enableDevMode(person: ReturnType<typeof userEvent.setup>) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   Reflect.deleteProperty(document, "modelContext");
   colorScheme.set("system");
   localStorage.clear();
@@ -936,4 +937,61 @@ test("shows loading skeletons during initial session restore and settles into em
   expect(await screen.findByText("未登录访客")).toBeTruthy();
   expect(await screen.findByText("你好，今天想处理什么？")).toBeTruthy();
   expect(screen.queryByRole("status", { name: "正在加载对话内容" })).toBeNull();
+});
+
+test("hides developer mode toggle in production when NEXT_PUBLIC_ENABLE_DEV_MODE is not enabled", async () => {
+  vi.stubEnv("NODE_ENV", "production");
+  setupFetch();
+  render(<HomePage />);
+
+  expect(await screen.findByText("未登录访客")).toBeTruthy();
+  expect(screen.queryByLabelText("开发者模式")).toBeNull();
+  expect(screen.queryByRole("button", { name: /链路调试/ })).toBeNull();
+});
+
+test("renders invite code field and submits invite_code when backend requires invite registration", async () => {
+  const fetcher = vi.fn(async (url: string | URL | Request, _init?: RequestInit) => {
+    const target = String(url);
+    if (target.endsWith("/auth/config")) {
+      return new Response(JSON.stringify({ invite_code_required: true }), {
+        status: 200,
+      });
+    }
+    if (target.endsWith("/auth/me")) {
+      return new Response(JSON.stringify({ detail: "未登录" }), {
+        status: 401,
+      });
+    }
+    if (target.endsWith("/users")) {
+      return new Response(JSON.stringify(success), { status: 201 });
+    }
+    return new Response(
+      JSON.stringify({ status: "ok", checks: { postgres: "ok", redis: "ok" } }),
+      { status: 200 }
+    );
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  const person = userEvent.setup();
+  render(<HomePage />);
+
+  await openRegisterDialog(person);
+  await fillRegisterForm(person);
+  const inviteInput = await screen.findByLabelText("邀请码");
+  await person.type(inviteInput, "demo-2026");
+  await person.click(screen.getByRole("button", { name: "创建账号" }));
+
+  expect(
+    await screen.findByText(/欢迎，学习者（learner@example\.com）！账号已创建并自动登录。/)
+  ).toBeTruthy();
+
+  const request = fetcher.mock.calls.find(([url]) =>
+    String(url).endsWith("/users")
+  );
+  expect(JSON.parse(String(request?.[1]?.body))).toEqual({
+    email: "learner@example.com",
+    display_name: "学习者",
+    password,
+    invite_code: "demo-2026",
+  });
 });

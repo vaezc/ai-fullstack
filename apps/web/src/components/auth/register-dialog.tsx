@@ -29,6 +29,7 @@ type RegisterDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   apiBase: string;
+  inviteCodeRequired?: boolean;
   onRegistered: (user: PublicUser, log: RequestLogEntry) => void;
   onRequestLogged: (log: RequestLogEntry) => void;
 };
@@ -37,6 +38,7 @@ export function RegisterDialog({
   open,
   onOpenChange,
   apiBase,
+  inviteCodeRequired = false,
   onRegistered,
   onRequestLogged,
 }: RegisterDialogProps) {
@@ -66,11 +68,15 @@ export function RegisterDialog({
 
     const form = event.currentTarget;
     const fields = new FormData(form);
-    const payload = {
+    const inviteCode = String(fields.get("invite_code") ?? "").trim();
+    const payload: Record<string, string> = {
       email: String(fields.get("email") ?? "").trim(),
       display_name: String(fields.get("display_name") ?? "").trim(),
       password: String(fields.get("password") ?? ""),
     };
+    if (inviteCodeRequired) {
+      payload.invite_code = inviteCode;
+    }
 
     inFlight.current = true;
     setBusy(true);
@@ -78,15 +84,19 @@ export function RegisterDialog({
     setLastRequestId(null);
 
     try {
+      const requestSummary: Record<string, string> = {
+        email: payload.email,
+        display_name: payload.display_name,
+        password: "[已隐藏]",
+      };
+      if (inviteCodeRequired) {
+        requestSummary.invite_code = "[已隐藏]";
+      }
       const { response, result, logEntry } = await postJsonWithLog({
         url: `${apiBase}/users`,
         path: "/users",
         body: payload,
-        requestSummary: {
-          email: payload.email,
-          display_name: payload.display_name,
-          password: "[已隐藏]",
-        },
+        requestSummary,
       });
 
       if (response.status === 201 && result.user) {
@@ -173,6 +183,25 @@ export function RegisterDialog({
             <FieldError match="valueMissing">请填写密码。</FieldError>
             <FieldError match="patternMismatch">密码需要 8–128 个字符。</FieldError>
           </Field>
+
+          {inviteCodeRequired && (
+            <Field name="invite_code" disabled={busy}>
+              <FieldLabel>邀请码</FieldLabel>
+              <FieldDescription>演示站已开启邀请注册，请输入管理员提供的邀请码。</FieldDescription>
+              <Input
+                required
+                maxLength={128}
+                pattern=".*\S.*"
+                autoComplete="off"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                placeholder="请输入邀请码"
+              />
+              <FieldError match="valueMissing">请填写邀请码。</FieldError>
+              <FieldError match="patternMismatch">邀请码不能只有空格。</FieldError>
+            </Field>
+          )}
 
           {error && (
             <div className="dialog-alert" role="alert">

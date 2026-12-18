@@ -1,5 +1,6 @@
 import logging
 from collections.abc import Awaitable, Callable
+from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException, Request, Response
 from redis.exceptions import RedisError
@@ -133,3 +134,66 @@ def make_ip_rate_limit(
         )
 
     return _dependency
+
+
+def _seconds_until_utc_midnight(now: datetime | None = None) -> int:
+    current = now or datetime.now(timezone.utc)
+    next_day = (current + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return max(60, int((next_day - current).total_seconds()))
+
+
+async def enforce_llm_quota(request: Request, user_id: str) -> None:
+    """Enforce per-user LLM rate limit plus per-user and global daily chat quotas."""
+    settings = get_settings()
+    now = datetime.now(timezone.utc)
+    day_key = now.strftime("%Y-%m-%d")
+    daily_ttl = _seconds_until_utc_midnight(now)
+
+    if settings.rate_limit_llm_requests > 0:
+        allowed, _count, remaining, retry_after = await check_rate_limit(
+            scope="llm_chat",
+            identifier=user_id,
+            limit=settings.rate_limit_llm_requests,
+            window_seconds=settings.rate_limit_llm_window_seconds,
+        )
+        headers = {
+            "X-RateLimit-Limit": str(settings.rate_limit_llm_requests),
+            "X-RateLimit-Remaining": str(remaining),
+            "X-RateLimit-Reset": str(retry_after),
+        }
+        request.state.rate_limit_headers = headers
+        if not allowed:
+            headers["Retry-After"] = str(retry_after)
+            raise HTTPException(
+                status_code=429,
+                detail="提问过于频繁，请稍后再试。",
+                headers=headers,
+            )
+
+    if settings.llm_daily_user_limit > 0:
+        allowed, _count, _remaining, retry_after = await check_rate_limit(
+            scope=f"llm_daily_user:{day_key}",
+            identifier=user_id,
+            limit=settings.llm_daily_user_limit,
+            window_seconds=daily_ttl,
+        )
+        if not allowed:
+            raise HTTPException(
+                status_code=429,
+                detail=f"你今日的对话额度已用完（每日上限 {settings.llm_daily_user_limit} 次），请明天再试。",
+                headers={"Retry-After": str(retry_after)},
+            )
+
+    if settings.llm_daily_global_limit > 0:
+        allowed, _count, _remaining, retry_after = await check_rate_limit(
+            scope=f"llm_daily_global:{day_key}",
+            identifier="all",
+            limit=settings.llm_daily_global_limit,
+            window_seconds=daily_ttl,
+        )
+        if not allowed:
+            raise HTTPException(
+                status_code=429,
+                detail="今日演示站总对话额度已用完，请明天再试。",
+                headers={"Retry-After": str(retry_after)},
+            )

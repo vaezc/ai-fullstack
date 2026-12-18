@@ -122,6 +122,8 @@ async def _stream_openai_compatible(
         "stream": True,
         "stream_options": {"include_usage": True},
     }
+    if settings.llm_max_output_tokens > 0:
+        payload["max_tokens"] = settings.llm_max_output_tokens
     if tools:
         payload["tools"] = tools
         payload["tool_choice"] = "auto"

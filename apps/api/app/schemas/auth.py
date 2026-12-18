@@ -10,6 +10,7 @@ class UserCreate(BaseModel):
     email: EmailStr = Field(max_length=255)
     display_name: str = Field(min_length=1, max_length=100)
     password: SecretStr = Field(min_length=8, max_length=128)
+    invite_code: str | None = Field(default=None, max_length=128)
 
     @field_validator("email", mode="before")
     @classmethod
@@ -20,6 +21,14 @@ class UserCreate(BaseModel):
     @classmethod
     def strip_name(cls, value):
         return value.strip() if isinstance(value, str) else value
+
+    @field_validator("invite_code", mode="before")
+    @classmethod
+    def strip_invite_code(cls, value):
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped or None
+        return value
 
 
 class UserRead(BaseModel):
@@ -75,3 +84,7 @@ class LogoutResponse(BaseModel):
     ok: bool = True
     request_id: str
     trace: list[TraceStep] | None = None
+
+
+class AuthConfigResponse(BaseModel):
+    invite_code_required: bool

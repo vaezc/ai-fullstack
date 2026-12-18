@@ -37,6 +37,7 @@ type SidebarProps = {
   usageLoading: boolean;
   themeValue: string;
   devMode: boolean;
+  devModeAllowed?: boolean;
   health: HealthSnapshot;
   logCount: number;
   memoryCount: number;
@@ -67,6 +68,7 @@ export function Sidebar({
   usageLoading,
   themeValue,
   devMode,
+  devModeAllowed = true,
   health,
   logCount,
   memoryCount,
@@ -287,17 +289,19 @@ export function Sidebar({
           </SegmentedControl>
         </div>
 
-        <label className="dev-mode-row">
-          <span className="dev-mode-label">开发者模式</span>
-          <Switch
-            checked={devMode}
-            onCheckedChange={(checked) => onDevModeChange(checked)}
-          >
-            <SwitchThumb className="switch-thumb" />
-          </Switch>
-        </label>
+        {devModeAllowed && (
+          <label className="dev-mode-row">
+            <span className="dev-mode-label">开发者模式</span>
+            <Switch
+              checked={devMode}
+              onCheckedChange={(checked) => onDevModeChange(checked)}
+            >
+              <SwitchThumb className="switch-thumb" />
+            </Switch>
+          </label>
+        )}
 
-        {devMode && (
+        {devModeAllowed && devMode && (
           <div className="status-bar">
             <span
               className={`status-indicator ${

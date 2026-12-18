@@ -58,6 +58,12 @@
 | `EMBEDDING_MODEL` | 可选：对应 Embedding 模型名 |
 | `RATE_LIMIT_AUTH_REQUESTS` | `10`（可按公网防刷需求调低） |
 | `RATE_LIMIT_API_REQUESTS` | `30`（可按公网防刷需求调低） |
+| `REGISTER_INVITE_CODE` | 推荐设置（如 `demo-2026`）：配置后注册必须填邀请码，防陌生人批量注册 |
+| `RATE_LIMIT_LLM_REQUESTS` | `5`（每用户每分钟最多发起 5 次对话） |
+| `LLM_DAILY_USER_LIMIT` | `20`（每用户每日最多 20 次对话，按 UTC 自然日重置） |
+| `LLM_DAILY_GLOBAL_LIMIT` | `200`（全站每日总熔断上限，防多账号并发刷量） |
+| `LLM_MAX_INPUT_CHARS` | `2000`（单条提问最大字符数） |
+| `LLM_MAX_OUTPUT_TOKENS` | `1024`（单次模型输出 `max_tokens` 上限） |
 
 4. 部署完成后，在平台绑定或生成公开 HTTPS 域名（如 `https://ai-fullstack-api.zeabur.app`）。
 
@@ -71,6 +77,7 @@
    - **Root Directory**：点击 Edit 选择 **`apps/web`**
 3. 在 **Environment Variables** 中添加：
    - `NEXT_PUBLIC_API_BASE_URL` = Step 3 的后端 HTTPS 域名（**末尾不加 `/`**，例如 `https://ai-fullstack-api.zeabur.app`）
+   - 生产构建默认关闭并隐藏「开发者模式」（如需临时在生产排错，可额外设置 `NEXT_PUBLIC_ENABLE_DEV_MODE=true`）
 4. 点击 **Deploy**，拿到前端域名（例如 `https://ai-fullstack-demo.vercel.app`）。
 5. **回到 Step 3 后端环境变量**，将 `CORS_ORIGINS` 更新为实际的 Vercel 前端域名并重启后端服务。
 
@@ -90,4 +97,4 @@
    - 发一条对话，确认 SSE 逐字流式输出正常；
    - 在「知识库」粘贴一段文本或上传 `.md`/`.txt`，回到对话开启知识库检索并验证引用命中；
    - 发送「记住：我偏好简洁中文回复」，点击审批卡片「批准执行」，新建会话验证长期记忆生效；
-   - 打开侧边栏底部「开发者模式」检查链路追踪与 Token 用量统计。
+   - 确认生产页面侧边栏不显示「开发者模式」开关，且注册弹窗按后端 `REGISTER_INVITE_CODE` 自动展示邀请码输入框。

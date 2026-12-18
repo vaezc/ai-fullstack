@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings, get_settings
 from app.core.deps import require_authenticated_user
 from app.core.observability import current_trace, record_step, trace_payload
+from app.core.rate_limit import enforce_llm_quota
 from app.db.session import async_session_factory, get_db
 from app.models import AgentRun, Conversation, Message, TokenUsageLog, User
 from app.schemas.chat import (
@@ -736,8 +737,15 @@ async def stream_message(
     if not trimmed:
         raise HTTPException(status_code=422, detail="消息内容不能为空。")
 
-    conversation = await _get_owned_conversation(session, conversation_id, current_user.id)
     settings = get_settings()
+    if settings.llm_max_input_chars > 0 and len(trimmed) > settings.llm_max_input_chars:
+        raise HTTPException(
+            status_code=422,
+            detail=f"单条消息不能超过 {settings.llm_max_input_chars} 个字符。",
+        )
+
+    conversation = await _get_owned_conversation(session, conversation_id, current_user.id)
+    await enforce_llm_quota(request, str(current_user.id))
     effective_model = (payload.model or "").strip() or conversation.model or settings.llm_model
     provider = resolve_provider(settings)
 

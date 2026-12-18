@@ -13,6 +13,7 @@ from app.core.security import clear_auth_cookie, create_access_token, set_auth_c
 from app.db.session import get_db
 from app.models import User
 from app.schemas.auth import (
+    AuthConfigResponse,
     CurrentUserResponse,
     LoginRequest,
     LoginResponse,
@@ -28,6 +29,15 @@ login_rate_limit = make_ip_rate_limit(
     lambda: get_settings().rate_limit_auth_requests,
     lambda: get_settings().rate_limit_auth_window_seconds,
 )
+
+
+@router.get("/config", response_model=AuthConfigResponse)
+async def read_auth_config():
+    """Return public auth configuration flags for the frontend."""
+    settings = get_settings()
+    return {
+        "invite_code_required": bool(settings.register_invite_code.strip()),
+    }
 
 
 @router.post(

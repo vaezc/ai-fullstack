@@ -1,3 +1,4 @@
+import hmac
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -6,7 +7,9 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
+from app.core.config import get_settings
 from app.core.observability import record_step, trace_payload
+from app.core.rate_limit import make_ip_rate_limit
 from app.core.security import create_access_token, password_hash, set_auth_cookie
 from app.db.session import get_db
 from app.models import User
@@ -14,14 +17,32 @@ from app.schemas.auth import UserCreate, UserCreated, UserRead
 
 router = APIRouter(tags=["users"])
 
+register_rate_limit = make_ip_rate_limit(
+    "auth_register",
+    lambda: get_settings().rate_limit_auth_requests,
+    lambda: get_settings().rate_limit_auth_window_seconds,
+)
 
-@router.post("/users", status_code=201, response_model=UserCreated, response_model_exclude_none=True)
+
+@router.post(
+    "/users",
+    status_code=201,
+    response_model=UserCreated,
+    response_model_exclude_none=True,
+    dependencies=[Depends(register_rate_limit)],
+)
 async def create_user(
     payload: UserCreate,
     response: Response,
     session: Annotated[AsyncSession, Depends(get_db)],
 ):
     record_step("validation.passed")
+    expected_invite_code = get_settings().register_invite_code.strip()
+    if expected_invite_code:
+        provided_code = (payload.invite_code or "").strip()
+        if not provided_code or not hmac.compare_digest(provided_code, expected_invite_code):
+            record_step("invite_code.invalid")
+            raise HTTPException(status_code=403, detail="邀请码无效或未填写，请联系管理员获取。")
     try:
         existing = await session.scalar(select(User.id).where(User.email == str(payload.email)))
         if existing is not None:

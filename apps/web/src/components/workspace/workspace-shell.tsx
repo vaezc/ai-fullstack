@@ -16,6 +16,7 @@ import {
 import { colorScheme } from "@/lib/theme";
 import {
   API_BASE,
+  isDevModeAllowed,
   type AgentInterrupt,
   type ApiResult,
   type BackendConversation,
@@ -109,8 +110,11 @@ export function WorkspaceShell() {
   const [resumingRunId, setResumingRunId] = useState<string | null>(null);
   const [registerOpen, setRegisterOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
+  const devModeAllowed = isDevModeAllowed();
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [devMode, setDevMode] = useState(false);
+  const effectiveDevMode = devModeAllowed && devMode;
+  const [inviteCodeRequired, setInviteCodeRequired] = useState(false);
   const [requestLogs, setRequestLogs] = useState<RequestLogEntry[]>([]);
   const [selectedLogId, setSelectedLogId] = useState<string | null>(null);
   const [health, setHealth] = useState<HealthSnapshot>({
@@ -311,8 +315,32 @@ export function WorkspaceShell() {
   }, []);
 
   useEffect(() => {
-    void checkHealth();
-  }, [checkHealth]);
+    if (devModeAllowed) {
+      void checkHealth();
+    }
+  }, [checkHealth, devModeAllowed]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadAuthConfig() {
+      try {
+        const response = await fetch(`${API_BASE}/auth/config`, {
+          cache: "no-store",
+        });
+        if (!response.ok || cancelled) return;
+        const data = await response.json();
+        if (!cancelled && typeof data?.invite_code_required === "boolean") {
+          setInviteCodeRequired(data.invite_code_required);
+        }
+      } catch {
+        // Ignore offline/legacy backend probe errors.
+      }
+    }
+    void loadAuthConfig();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -1289,7 +1317,8 @@ export function WorkspaceShell() {
             usageSummary={usageSummary}
             usageLoading={usageLoading}
             themeValue={themeValue}
-            devMode={devMode}
+            devMode={effectiveDevMode}
+            devModeAllowed={devModeAllowed}
             health={health}
             logCount={requestLogs.length}
             memoryCount={memories.length}
@@ -1300,8 +1329,12 @@ export function WorkspaceShell() {
             onOpenRegister={() => setRegisterOpen(true)}
             onLogout={() => void handleLogout()}
             onRefreshUsage={() => void fetchUsageSummary(true)}
-            onDevModeChange={setDevMode}
-            onOpenInspector={() => openInspectorForLog()}
+            onDevModeChange={(enabled) => {
+              if (devModeAllowed) setDevMode(enabled);
+            }}
+            onOpenInspector={() => {
+              if (devModeAllowed) openInspectorForLog();
+            }}
           />
 
           <main className="main-stage">
@@ -1319,7 +1352,7 @@ export function WorkspaceShell() {
                 )
               }
               ragEnabled={ragEnabled}
-              devMode={devMode}
+              devMode={effectiveDevMode}
               draft={draft}
               isStreaming={isStreaming}
               resumingRunId={resumingRunId}
@@ -1332,7 +1365,9 @@ export function WorkspaceShell() {
               }
               onOpenLogin={() => setLoginOpen(true)}
               onOpenRegister={() => setRegisterOpen(true)}
-              onOpenInspectorForLog={(logId) => openInspectorForLog(logId)}
+              onOpenInspectorForLog={(logId) => {
+                if (devModeAllowed) openInspectorForLog(logId);
+              }}
             />
 
             <KnowledgePanel
@@ -1341,7 +1376,7 @@ export function WorkspaceShell() {
               authChecking={authChecking}
               documents={documents}
               loading={documentsLoading}
-              devMode={devMode}
+              devMode={effectiveDevMode}
               onBackToChat={() => setActiveView("chat")}
               onOpenLogin={() => setLoginOpen(true)}
               onOpenRegister={() => setRegisterOpen(true)}
@@ -1371,6 +1406,7 @@ export function WorkspaceShell() {
           open={registerOpen}
           onOpenChange={setRegisterOpen}
           apiBase={API_BASE}
+          inviteCodeRequired={inviteCodeRequired}
           onRegistered={handleRegistered}
           onRequestLogged={handleRequestLogged}
         />
@@ -1383,15 +1419,17 @@ export function WorkspaceShell() {
           onRequestLogged={handleRequestLogged}
         />
 
-        <DevInspectorDrawer
-          open={inspectorOpen}
-          onOpenChange={setInspectorOpen}
-          health={health}
-          onRefreshHealth={() => void checkHealth()}
-          logs={requestLogs}
-          selectedLogId={selectedLogId}
-          onSelectLog={setSelectedLogId}
-        />
+        {devModeAllowed && (
+          <DevInspectorDrawer
+            open={inspectorOpen}
+            onOpenChange={setInspectorOpen}
+            health={health}
+            onRefreshHealth={() => void checkHealth()}
+            logs={requestLogs}
+            selectedLogId={selectedLogId}
+            onSelectLog={setSelectedLogId}
+          />
+        )}
       </div>
     </Preferences>
   );

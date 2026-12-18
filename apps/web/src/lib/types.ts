@@ -1,6 +1,13 @@
 export const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
+export function isDevModeAllowed(): boolean {
+  const explicit = process.env.NEXT_PUBLIC_ENABLE_DEV_MODE;
+  if (explicit === "true") return true;
+  if (explicit === "false") return false;
+  return process.env.NODE_ENV !== "production";
+}
+
 export type ViewMode = "chat" | "knowledge" | "memory";
 
 export type TraceStep = {

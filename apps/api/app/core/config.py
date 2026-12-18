@@ -35,12 +35,20 @@ class Settings(BaseSettings):
     rate_limit_auth_window_seconds: int = 60
     rate_limit_api_requests: int = 60
     rate_limit_api_window_seconds: int = 60
+    rate_limit_llm_requests: int = 10
+    rate_limit_llm_window_seconds: int = 60
+
+    register_invite_code: str = ""
 
     llm_api_base: str = "https://api.openai.com/v1"
     llm_api_key: str = ""
     llm_model: str = "gpt-4o-mini"
     llm_timeout_seconds: float = 60.0
     llm_context_messages: int = 20
+    llm_max_input_chars: int = 4000
+    llm_max_output_tokens: int = 0
+    llm_daily_user_limit: int = 0
+    llm_daily_global_limit: int = 0
     llm_system_prompt: str = (
         "You are a helpful AI Full-Stack assistant. Answer clearly and concisely."
     )
