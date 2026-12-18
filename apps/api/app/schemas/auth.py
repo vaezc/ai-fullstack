@@ -88,3 +88,4 @@ class LogoutResponse(BaseModel):
 
 class AuthConfigResponse(BaseModel):
     invite_code_required: bool
+    document_async_upload_enabled: bool = True

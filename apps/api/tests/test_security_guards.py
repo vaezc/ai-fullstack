@@ -13,6 +13,7 @@ from app.core.rate_limit import enforce_llm_quota
 from app.main import app
 from app.routers.auth import read_auth_config
 from app.routers.chat import stream_message
+from app.routers.documents import upload_document
 from app.routers.users import create_user
 from app.schemas.auth import UserCreate
 from app.schemas.chat import ChatStreamRequest
@@ -43,15 +44,43 @@ def _make_request(path: str = "/conversations/test/messages/stream") -> Request:
 async def test_auth_config_reflects_invite_code(monkeypatch):
     monkeypatch.setattr(
         "app.routers.auth.get_settings",
-        lambda: Settings(register_invite_code=""),
+        lambda: Settings(register_invite_code="", document_async_upload_enabled=True),
     )
-    assert await read_auth_config() == {"invite_code_required": False}
+    assert await read_auth_config() == {
+        "invite_code_required": False,
+        "document_async_upload_enabled": True,
+    }
 
     monkeypatch.setattr(
         "app.routers.auth.get_settings",
-        lambda: Settings(register_invite_code="demo-2026"),
+        lambda: Settings(register_invite_code="demo-2026", document_async_upload_enabled=False),
     )
-    assert await read_auth_config() == {"invite_code_required": True}
+    assert await read_auth_config() == {
+        "invite_code_required": True,
+        "document_async_upload_enabled": False,
+    }
+
+
+@pytest.mark.asyncio
+async def test_upload_document_returns_503_when_async_upload_disabled(monkeypatch):
+    monkeypatch.setattr(
+        "app.routers.documents.get_settings",
+        lambda: Settings(document_async_upload_enabled=False),
+    )
+    fake_file = types.SimpleNamespace(filename="demo.pdf", close=AsyncMock(), read=AsyncMock())
+    fake_user = types.SimpleNamespace(id=uuid.uuid4())
+    fake_session = AsyncMock()
+    with pytest.raises(HTTPException) as exc:
+        await upload_document(
+            fake_file,  # type: ignore[arg-type]
+            fake_user,  # type: ignore[arg-type]
+            fake_session,
+        )
+    assert exc.value.status_code == 503
+    assert "云端演示版未启用" in exc.value.detail
+    fake_file.close.assert_awaited_once()
+    fake_file.read.assert_not_called()
+    fake_session.add.assert_not_called()
 
 
 @pytest.mark.asyncio

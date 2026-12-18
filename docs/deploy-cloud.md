@@ -64,6 +64,7 @@
 | `LLM_DAILY_GLOBAL_LIMIT` | `200`（全站每日总熔断上限，防多账号并发刷量） |
 | `LLM_MAX_INPUT_CHARS` | `2000`（单条提问最大字符数） |
 | `LLM_MAX_OUTPUT_TOKENS` | `1024`（单次模型输出 `max_tokens` 上限） |
+| `DOCUMENT_ASYNC_UPLOAD_ENABLED` | `false`（云端精简版无 OCR worker，关闭后前端优雅提示仅开放文本/Markdown 导入） |
 
 4. 部署完成后，在平台绑定或生成公开 HTTPS 域名（如 `https://ai-fullstack-api.zeabur.app`）。
 

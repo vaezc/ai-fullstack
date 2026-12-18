@@ -60,6 +60,7 @@ class Settings(BaseSettings):
     rag_chunk_overlap: int = 80
     rag_top_k: int = 3
     rag_max_file_bytes: int = 2 * 1024 * 1024
+    document_async_upload_enabled: bool = True
     document_parser_url: str = "http://127.0.0.1:8010"
     document_parser_timeout_seconds: float = 1920.0
     document_storage_dir: str = str(ROOT_ENV_FILE.parent / ".data" / "documents")
@@ -80,6 +81,10 @@ class Settings(BaseSettings):
     @property
     def async_database_url(self) -> str:
         return normalize_async_database_url(self.database_url)
+
+    @property
+    def is_document_async_upload_available(self) -> bool:
+        return self.document_async_upload_enabled and bool(self.document_parser_url.strip())
 
 
 def normalize_async_database_url(raw_url: str) -> str:

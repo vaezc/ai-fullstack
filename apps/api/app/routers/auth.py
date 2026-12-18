@@ -33,10 +33,11 @@ login_rate_limit = make_ip_rate_limit(
 
 @router.get("/config", response_model=AuthConfigResponse)
 async def read_auth_config():
-    """Return public auth configuration flags for the frontend."""
+    """Return public auth and capability configuration flags for the frontend."""
     settings = get_settings()
     return {
         "invite_code_required": bool(settings.register_invite_code.strip()),
+        "document_async_upload_enabled": settings.is_document_async_upload_available,
     }
 
 

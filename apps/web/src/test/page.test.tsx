@@ -995,3 +995,60 @@ test("renders invite code field and submits invite_code when backend requires in
     invite_code: "demo-2026",
   });
 });
+
+test("shows cloud-demo degradation notice when backend disables async PDF/image upload", async () => {
+  const fetcher = vi.fn(async (url: string | URL | Request) => {
+    const target = String(url);
+    if (target.endsWith("/auth/config")) {
+      return new Response(
+        JSON.stringify({
+          invite_code_required: false,
+          document_async_upload_enabled: false,
+        }),
+        { status: 200 }
+      );
+    }
+    if (target.endsWith("/auth/me")) {
+      return new Response(JSON.stringify({ user: mockUser }), { status: 200 });
+    }
+    if (target.endsWith("/documents")) {
+      return new Response(JSON.stringify({ documents: [] }), { status: 200 });
+    }
+    if (target.endsWith("/conversations")) {
+      return new Response(JSON.stringify({ conversations: [] }), { status: 200 });
+    }
+    if (target.endsWith("/memories")) {
+      return new Response(JSON.stringify({ memories: [] }), { status: 200 });
+    }
+    if (target.endsWith("/usage/summary")) {
+      return new Response(
+        JSON.stringify({
+          summary: {
+            request_count: 0,
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            total_tokens: 0,
+            by_model: [],
+          },
+        }),
+        { status: 200 }
+      );
+    }
+    return new Response(
+      JSON.stringify({ status: "ok", checks: { postgres: "ok", redis: "ok" } }),
+      { status: 200 }
+    );
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  const person = userEvent.setup();
+  render(<HomePage />);
+
+  await person.click(screen.getByRole("tab", { name: "知识库" }));
+  expect(
+    await screen.findByText(/当前云端演示版支持 Markdown\/TXT/)
+  ).toBeTruthy();
+
+  const fileInput = document.querySelector('input[type="file"]');
+  expect(fileInput?.getAttribute("accept")).not.toContain(".pdf");
+});

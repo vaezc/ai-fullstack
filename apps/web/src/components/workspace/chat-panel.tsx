@@ -23,10 +23,22 @@ import type { AgentInterrupt, Conversation, PublicUser } from "@/lib/types";
 import { API_BASE } from "@/lib/types";
 import { MessageMarkdown } from "./message-markdown";
 
-const SUGGESTED_PROMPTS = [
-  "帮我整理一份结构清晰的周报框架，突出关键进展与下周计划",
-  "结合我上传的知识库文档，总结其中的核心规则和注意事项",
-  "用先给结论再给理由的方式，帮我梳理一个技术方案的取舍",
+type SuggestedPrompt = {
+  prompt: string;
+  enableRag?: boolean;
+};
+
+const SUGGESTED_PROMPTS: SuggestedPrompt[] = [
+  {
+    prompt: "记住：我偏好先给结论，再用要点和表格简洁回答",
+  },
+  {
+    prompt: "结合我上传的知识库文档，总结其中的核心规则和注意事项",
+    enableRag: true,
+  },
+  {
+    prompt: "用三点总结 Next.js + FastAPI + pgvector 构建 AI 全栈应用的关键架构取舍",
+  },
 ];
 
 type ChatPanelProps = {
@@ -216,13 +228,18 @@ export function ChatPanel({
                   结合你的个人知识库与长期偏好，随时发起提问、整理文档或沉淀常用信息。
                 </p>
                 <div className="prompt-grid" role="group" aria-label="快捷提问">
-                  {SUGGESTED_PROMPTS.map((prompt) => (
+                  {SUGGESTED_PROMPTS.map((item) => (
                     <Button
-                      key={prompt}
+                      key={item.prompt}
                       className="prompt-card"
-                      onClick={() => onSendMessage(prompt)}
+                      onClick={() => {
+                        if (item.enableRag && !ragEnabled) {
+                          onRagChange(true);
+                        }
+                        onSendMessage(item.prompt);
+                      }}
                     >
-                      <span>{prompt}</span>
+                      <span>{item.prompt}</span>
                       <span aria-hidden="true">↗</span>
                     </Button>
                   ))}

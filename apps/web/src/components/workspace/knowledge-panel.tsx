@@ -25,6 +25,7 @@ type KnowledgePanelProps = {
   documents: KnowledgeDocument[];
   loading: boolean;
   devMode: boolean;
+  documentAsyncUploadEnabled?: boolean;
   onBackToChat: () => void;
   onOpenLogin: () => void;
   onOpenRegister: () => void;
@@ -61,6 +62,7 @@ export function KnowledgePanel({
   documents,
   loading,
   devMode,
+  documentAsyncUploadEnabled = true,
   onBackToChat,
   onOpenLogin,
   onOpenRegister,
@@ -126,6 +128,12 @@ export function KnowledgePanel({
     if (!file) return;
 
     const isBinary = /\.(pdf|png|jpe?g)$/i.test(file.name);
+    if (isBinary && !documentAsyncUploadEnabled) {
+      setUploadError(
+        "当前云端演示版未启用 PDF/图片 OCR 解析，请上传 Markdown/TXT 文件或直接粘贴正文。"
+      );
+      return;
+    }
     if (file.size > (isBinary ? 20 : 2) * 1024 * 1024) {
       setUploadError(`文件过大，最大支持 ${isBinary ? 20 : 2} MB。`);
       return;
@@ -222,7 +230,9 @@ export function KnowledgePanel({
                   <span className="knowledge-badge">个人知识库</span>
                   <h2>沉淀你的专属资料</h2>
                   <p>
-                    登录后可上传 PDF、图片、Markdown 或 TXT 文档，也可以直接粘贴笔记。在对话中开启「知识库检索」后，AI 会优先结合你的资料给出带出处的回答。
+                    {documentAsyncUploadEnabled
+                      ? "登录后可上传 PDF、图片、Markdown 或 TXT 文档，也可以直接粘贴笔记。在对话中开启「知识库检索」后，AI 会优先结合你的资料给出带出处的回答。"
+                      : "登录后可上传 Markdown / TXT 文档或直接粘贴笔记（云端演示版未启用 PDF/图片 OCR，完整版见本地 Docker）。在对话中开启「知识库检索」后，AI 会优先结合你的资料给出带出处的回答。"}
                   </p>
                   <div className="knowledge-auth-actions">
                     <Button className="primary-sm-btn" onClick={onOpenLogin}>
@@ -238,7 +248,11 @@ export function KnowledgePanel({
                   <div className="knowledge-specs">
                     <div>
                       <span>支持格式</span>
-                      <strong>PDF / 图片 / Markdown / TXT</strong>
+                      <strong>
+                        {documentAsyncUploadEnabled
+                          ? "PDF / 图片 / Markdown / TXT"
+                          : "Markdown / TXT（云端演示版）"}
+                      </strong>
                     </div>
                     <div>
                       <span>智能引用</span>
@@ -263,13 +277,21 @@ export function KnowledgePanel({
                     <div className="knowledge-card-head">
                       <div>
                         <h2>添加知识文档</h2>
-                        <p>支持 PDF、PNG/JPEG（最大20 MB、PDF最多30页），以及 Markdown/TXT（最大2 MB），也可粘贴正文。</p>
+                        <p>
+                          {documentAsyncUploadEnabled
+                            ? "支持 PDF、PNG/JPEG（最大20 MB、PDF最多30页），以及 Markdown/TXT（最大2 MB），也可粘贴正文。"
+                            : "当前云端演示版支持 Markdown/TXT（最大 2 MB）及下方粘贴正文；PDF/图片 OCR 解析需在本地 Docker 完整版运行。"}
+                        </p>
                       </div>
                       <div>
                         <input
                           ref={fileInputRef}
                           type="file"
-                          accept=".md,.markdown,.txt,.pdf,.png,.jpg,.jpeg,text/plain,text/markdown,application/pdf,image/png,image/jpeg"
+                          accept={
+                            documentAsyncUploadEnabled
+                              ? ".md,.markdown,.txt,.pdf,.png,.jpg,.jpeg,text/plain,text/markdown,application/pdf,image/png,image/jpeg"
+                              : ".md,.markdown,.txt,text/plain,text/markdown"
+                          }
                           hidden
                           onChange={(event) => void handleFileChange(event)}
                         />

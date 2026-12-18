@@ -115,6 +115,7 @@ export function WorkspaceShell() {
   const [devMode, setDevMode] = useState(false);
   const effectiveDevMode = devModeAllowed && devMode;
   const [inviteCodeRequired, setInviteCodeRequired] = useState(false);
+  const [documentAsyncUploadEnabled, setDocumentAsyncUploadEnabled] = useState(true);
   const [requestLogs, setRequestLogs] = useState<RequestLogEntry[]>([]);
   const [selectedLogId, setSelectedLogId] = useState<string | null>(null);
   const [health, setHealth] = useState<HealthSnapshot>({
@@ -331,6 +332,9 @@ export function WorkspaceShell() {
         const data = await response.json();
         if (!cancelled && typeof data?.invite_code_required === "boolean") {
           setInviteCodeRequired(data.invite_code_required);
+        }
+        if (!cancelled && typeof data?.document_async_upload_enabled === "boolean") {
+          setDocumentAsyncUploadEnabled(data.document_async_upload_enabled);
         }
       } catch {
         // Ignore offline/legacy backend probe errors.
@@ -1377,6 +1381,7 @@ export function WorkspaceShell() {
               documents={documents}
               loading={documentsLoading}
               devMode={effectiveDevMode}
+              documentAsyncUploadEnabled={documentAsyncUploadEnabled}
               onBackToChat={() => setActiveView("chat")}
               onOpenLogin={() => setLoginOpen(true)}
               onOpenRegister={() => setRegisterOpen(true)}

@@ -43,6 +43,12 @@ async def upload_document(
     session: Annotated[AsyncSession, Depends(get_db)],
 ):
     settings = get_settings()
+    if not settings.is_document_async_upload_available:
+        await file.close()
+        raise HTTPException(
+            status_code=503,
+            detail="当前云端演示版未启用 PDF/图片 OCR 解析，请使用文本/Markdown 导入，或运行本地 Docker 完整版体验。",
+        )
     filename = Path((file.filename or "").replace("\\", "/")).name.strip()
     if not filename or len(filename) > 255:
         raise HTTPException(status_code=422, detail="文件名不能为空且不能超过255字符。")
@@ -55,8 +61,6 @@ async def upload_document(
     except ParserError as exc:
         code = 413 if len(content) > settings.document_max_file_bytes else 422
         raise HTTPException(status_code=code, detail=str(exc)) from None
-    if not settings.document_parser_url.strip():
-        raise HTTPException(status_code=503, detail="文档解析服务尚未配置。")
     document = Document(id=uuid.uuid4(), user_id=current_user.id, filename=filename,
                         content_type=mime, file_size=len(content), status="pending")
     try:
