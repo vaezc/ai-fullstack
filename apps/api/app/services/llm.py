@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 import httpx
 
 from app.core.config import Settings
+from app.services.ui_compiler import maybe_build_demo_ui_widget_block
 
 ProviderKind = Literal["openai-compatible", "mock"]
 
@@ -90,11 +91,13 @@ async def _stream_mock_completion(
     else:
         citation_summary = "当前处于纯对话模式，未触发知识库检索。\n"
 
+    demo_widget = maybe_build_demo_ui_widget_block(latest_prompt)
     reply = (
         f"[本地模拟流 · 未配置 LLM_API_KEY]\n"
         f"已收到你的第 {history_turns} 条提问：「{latest_prompt}」。\n"
         f"{citation_summary}"
         f"后端已通过 SSE 分片推送这段回复，结束后会自动把消息与 Token 用量写入 PostgreSQL。"
+        f"{demo_widget}"
     )
 
     chunk_size = 10

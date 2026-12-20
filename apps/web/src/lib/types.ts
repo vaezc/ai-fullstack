@@ -91,6 +91,70 @@ export type ContextBudget = {
   utilization_pct: number;
 };
 
+export type ComparisonTableWidgetSpec = {
+  id: string;
+  type: "comparison_table";
+  title: string;
+  subtitle?: string | null;
+  columns: string[];
+  rows: { label: string; values: string[]; highlight?: boolean }[];
+  footnote?: string | null;
+  _status?: "streaming" | "complete";
+};
+
+export type ChecklistWidgetSpec = {
+  id: string;
+  type: "checklist";
+  title: string;
+  description?: string | null;
+  items: { id: string; label: string; detail?: string | null; checked?: boolean }[];
+  _status?: "streaming" | "complete";
+};
+
+export type CalculatorWidgetSpec = {
+  id: string;
+  type: "calculator";
+  title: string;
+  description?: string | null;
+  currency: string;
+  fields: {
+    id: string;
+    label: string;
+    kind: "slider" | "select";
+    min?: number;
+    max?: number;
+    step?: number;
+    default: number;
+    unit?: string;
+    options?: { label: string; value: number }[];
+  }[];
+  formula: {
+    label: string;
+    qty_field?: string;
+    rate_field?: string;
+    extra_per_unit?: number;
+    extra_label?: string | null;
+  };
+  action?: { label: string; prompt_template: string } | null;
+  _status?: "streaming" | "complete";
+};
+
+export type ActionCardWidgetSpec = {
+  id: string;
+  type: "action_card";
+  title: string;
+  description: string;
+  badge?: string | null;
+  actions: { label: string; prompt: string; style?: "primary" | "secondary" }[];
+  _status?: "streaming" | "complete";
+};
+
+export type GenerativeUiWidget =
+  | ComparisonTableWidgetSpec
+  | ChecklistWidgetSpec
+  | CalculatorWidgetSpec
+  | ActionCardWidgetSpec;
+
 export type KnowledgeDocument = {
   id: string;
   filename: string;
@@ -196,6 +260,7 @@ export type BackendMessage = {
     memories?: RecalledMemory[];
     tool_steps?: AgentToolStep[];
     context_budget?: ContextBudget;
+    ui_widgets?: GenerativeUiWidget[];
   } | null;
   created_at: string;
 };
@@ -256,6 +321,7 @@ export type ChatMessage = {
   memories?: RecalledMemory[];
   toolSteps?: AgentToolStep[];
   contextBudget?: ContextBudget;
+  uiWidgets?: GenerativeUiWidget[];
   interrupt?: AgentInterrupt;
   streaming?: boolean;
   aborted?: boolean;

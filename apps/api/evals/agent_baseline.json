@@ -1,0 +1,86 @@
+{
+  "summary": {
+    "total_cases": 12,
+    "total_passed": 12,
+    "overall_pass_rate": 1.0,
+    "by_category": {
+      "tool_routing": 1.0,
+      "tool_payload": 1.0,
+      "ui_compiler": 1.0
+    }
+  },
+  "results": [
+    {
+      "case_id": "route-01-ticket-it-urgent",
+      "category": "tool_routing",
+      "passed": true,
+      "reason": "工具路由与槽位抽取准确"
+    },
+    {
+      "case_id": "route-02-ticket-hr",
+      "category": "tool_routing",
+      "passed": true,
+      "reason": "工具路由与槽位抽取准确"
+    },
+    {
+      "case_id": "route-03-ticket-admin",
+      "category": "tool_routing",
+      "passed": true,
+      "reason": "工具路由与槽位抽取准确"
+    },
+    {
+      "case_id": "route-04-memory-explicit",
+      "category": "tool_routing",
+      "passed": true,
+      "reason": "工具路由与槽位抽取准确"
+    },
+    {
+      "case_id": "route-05-knowledge-note",
+      "category": "tool_routing",
+      "passed": true,
+      "reason": "工具路由与槽位抽取准确"
+    },
+    {
+      "case_id": "route-06-neg-policy-qa",
+      "category": "tool_routing",
+      "passed": true,
+      "reason": "正确识别为普通问答"
+    },
+    {
+      "case_id": "payload-01-merge-parallel-memories",
+      "category": "tool_payload",
+      "passed": true,
+      "reason": "载荷合并与清洗通过"
+    },
+    {
+      "case_id": "payload-02-strip-citations-in-ticket",
+      "category": "tool_payload",
+      "passed": true,
+      "reason": "载荷合并与清洗通过"
+    },
+    {
+      "case_id": "ui-01-streaming-calculator",
+      "category": "ui_compiler",
+      "passed": true,
+      "reason": "流式编译与安全校验通过（streaming_patches=3）"
+    },
+    {
+      "case_id": "ui-02-streaming-checklist",
+      "category": "ui_compiler",
+      "passed": true,
+      "reason": "流式编译与安全校验通过（streaming_patches=3）"
+    },
+    {
+      "case_id": "ui-03-reject-non-whitelisted-html",
+      "category": "ui_compiler",
+      "passed": true,
+      "reason": "非白名单组件已安全拦截并降级"
+    },
+    {
+      "case_id": "ui-04-xss-sanitization",
+      "category": "ui_compiler",
+      "passed": true,
+      "reason": "流式编译与安全校验通过（streaming_patches=0）"
+    }
+  ]
+}

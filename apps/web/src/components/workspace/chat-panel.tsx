@@ -21,6 +21,7 @@ import { TabsPanel } from "@ui-sdk/react/tabs";
 import { Textarea } from "@ui-sdk/react/textarea";
 import type { AgentInterrupt, Conversation, PublicUser } from "@/lib/types";
 import { API_BASE } from "@/lib/types";
+import { GenerativeUiRenderer } from "./generative-ui-renderer";
 import { MessageMarkdown } from "./message-markdown";
 
 type SuggestedPrompt = {
@@ -401,6 +402,15 @@ export function ChatPanel({
                         ) : (
                           <p>{message.content}</p>
                         )}
+                        {message.role === "assistant" &&
+                          message.uiWidgets &&
+                          message.uiWidgets.length > 0 && (
+                            <GenerativeUiRenderer
+                              widgets={message.uiWidgets}
+                              devMode={devMode}
+                              onTriggerPrompt={(prompt) => onSendMessage(prompt)}
+                            />
+                          )}
                         {message.role === "assistant" && message.interrupt && (
                           <div
                             className="hitl-card"

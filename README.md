@@ -17,6 +17,7 @@
 | ReAct 多步 Agent Runtime & HITL | 读写权限分级：**只读工具**（`search_knowledge_base` / `list_my_tickets` / `list_my_memories`）在受限 `max_steps` 护栏内自动闭环并推送 `event: tool_step` 轨迹；**敏感写操作**（长期记忆 / 知识库 / 服务工单）触发 `event: interrupt` 挂起并释放连接，`POST /agent/runs/{id}/resume` 带 `SELECT ... FOR UPDATE` 行锁防并发重入 |
 | Context Engineering & 长期记忆 | 基于 Token 预算的优先级上下文裁剪器（`services/context_budget.py`），按 System → 记忆 → RAG → 历史动态控量；`pgvector` 768 维跨会话记忆 + 后台整合（ADD/UPDATE/DELETE/NOOP 裁决）与黄金集 Eval（`apps/api/evals/`） |
 | 标准 MCP Server | 实现 JSON-RPC 2.0 MCP 协议（`2025-03-26`），支持 **Streamable HTTP (`POST /mcp`)** 与 **Stdio CLI (`python -m app.mcp_server`)**，将知识库检索、工单查询、长期记忆及 HITL 提单暴露给 Claude Code / Cursor 等外部客户端 |
+| 流式 Generative UI（Intelligent UI） | 借鉴 OpenAI Intelligent UI 架构：服务端增量流式编译器（`services/ui_compiler.py`）支持半截 JSON 自动闭合与增量 `event: ui_patch` 推送；端侧基于白名单设计系统原语（试算器 / 对比表 / 清单 / 动作卡）实现**零 XSS 渲染与流式局部状态保持**，并与 HITL 工单审批联动 |
 | 鉴权与原子限流 | JWT（`Authorization: Bearer` 优先）+ `HttpOnly` Cookie（`SameSite=Lax`）；Argon2 密码哈希；Redis Lua 原子固定窗口限流（超限 `429` + `Retry-After`，Redis 异常 fail-open 降级） |
 | Developer Mode 观测抽屉 | 侧边栏开关切换；展示 `/health/ready` 探活、`request_id`、SQL 模板与事务提交时间线、Token 用量，以及 `pgvector` 召回调试工作台 |
 
@@ -137,6 +138,9 @@ cd apps/api && .venv/bin/pytest -q
 
 # RAG Hybrid (RRF) 对比基准评测
 cd apps/api && .venv/bin/python -m evals.run_rag_eval --save-report evals/rag_baseline.json
+
+# Agent 工具路由与流式 Generative UI 编译器评测（三件套 Eval）
+cd apps/api && .venv/bin/python -m evals.run_agent_eval --save-report evals/agent_baseline.json
 
 # 标准 MCP Server（本地 Stdio 模式，供 Claude Code / Cursor 挂载）
 cd apps/api && .venv/bin/python -m app.mcp_server --user-email demo@example.com

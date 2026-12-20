@@ -33,7 +33,8 @@
 | 长期记忆与 HITL | `apps/api/app/services/agent.py`、`apps/api/app/services/memory_writer.py`、`apps/api/app/routers/agent.py` | ReAct 多步循环（只读工具自动执行 + 写操作 HITL 行锁恢复）、跨会话记忆召回与后台裁决 |
 | 上下文预算 & Hybrid RAG | `apps/api/app/services/context_budget.py`、`apps/api/app/services/rag.py`、`apps/api/evals/run_rag_eval.py` | 优先级 Token 预算动态裁剪、PG 原生 Hybrid Search（pgvector + BM25 RRF + 可插拔 Rerank）与 RAG Eval |
 | 标准 MCP Server | `apps/api/app/services/mcp_protocol.py`、`apps/api/app/routers/mcp.py`、`apps/api/app/mcp_server.py` | JSON-RPC 2.0 MCP 协议（`2025-03-26`），同时提供 Streamable HTTP (`POST /mcp`) 与本地 Stdio 模式 |
-| 记忆与检索评测 | `apps/api/evals/run_memory_eval.py`、`apps/api/evals/run_rag_eval.py` | 黄金集驱动的长期记忆整合评测 + Hybrid RAG Recall@K/MRR 回归评测 |
+| 流式 Generative UI | `apps/api/app/services/ui_compiler.py`、`apps/web/src/components/workspace/generative-ui-renderer.tsx` | 借鉴 OpenAI Intelligent UI：服务端半截 JSON 自动闭合流式编译（`event: ui_patch`）+ 端侧白名单原语与状态保持 |
+| 三件套 Eval 评测 | `apps/api/evals/run_memory_eval.py`、`run_rag_eval.py`、`run_agent_eval.py` | 长期记忆整合（16/16）+ Hybrid RAG Recall@3/MRR（16 题）+ Agent 工具路由与 UI 编译（12/12） |
 | 生产编排与反代 | `docker-compose.prod.yml`、`infra/nginx/nginx.conf` | 7 容器编排、非 root 镜像、共享卷隔离、Nginx SSE 关缓冲与 21 MiB 上传上限 |
 
 ---

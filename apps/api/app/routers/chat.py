@@ -51,6 +51,7 @@ from app.services.llm import (
 )
 from app.services.memory_writer import schedule_memory_consolidation
 from app.services.rag import RAGError, build_citation_preview, search_user_chunks
+from app.services.ui_compiler import UI_WIDGET_SYSTEM_GUIDANCE, StreamingUiCompiler
 
 router = APIRouter(prefix="/conversations", tags=["chat"])
 
@@ -113,6 +114,7 @@ async def _persist_assistant_result(
     citations: list[dict[str, Any]],
     tool_steps: list[dict[str, Any]] | None = None,
     context_budget: dict[str, Any] | None = None,
+    ui_widgets: list[dict[str, Any]] | None = None,
 ) -> uuid.UUID:
     """Phase-2 short DB transaction: persist assistant reply and token usage after SSE finishes."""
     async with async_session_factory() as persist_session:
@@ -132,6 +134,8 @@ async def _persist_assistant_result(
             metadata["tool_steps"] = tool_steps
         if context_budget:
             metadata["context_budget"] = context_budget
+        if ui_widgets:
+            metadata["ui_widgets"] = ui_widgets
 
         assistant_message = Message(
             conversation_id=conversation_id,
@@ -302,8 +306,9 @@ async def _assemble_prompt_context(
         except RAGError:
             matched_chunks = []
 
+    full_system_prompt = f"{settings.llm_system_prompt}\n\n{UI_WIDGET_SYSTEM_GUIDANCE}"
     prompt_messages, selected_chunks, selected_memories, budget_report = assemble_budgeted_context(
-        system_prompt=settings.llm_system_prompt,
+        system_prompt=full_system_prompt,
         memories=recalled_memories,
         rag_chunks=matched_chunks,
         history_messages=history_dicts,
@@ -437,6 +442,7 @@ async def _stream_and_persist_reply(
     merged_citations: list[dict[str, Any]] = list(citations)
     seen_citation_ids = {str(c.get("chunk_id")) for c in merged_citations}
     tool_steps_log: list[dict[str, Any]] = []
+    ui_compiler = StreamingUiCompiler()
     max_steps = max(1, int(settings.agent_max_steps))
 
     yield _format_sse(
@@ -477,10 +483,22 @@ async def _stream_and_persist_reply(
                 if chunk.model:
                     final_model = chunk.model
                 if chunk.delta:
-                    parts.append(chunk.delta)
-                    step_parts.append(chunk.delta)
-                    chunk_count += 1
-                    yield _format_sse("delta", {"content": chunk.delta})
+                    clean_delta, ui_patches = ui_compiler.feed(chunk.delta)
+                    if clean_delta:
+                        parts.append(clean_delta)
+                        step_parts.append(clean_delta)
+                        chunk_count += 1
+                        yield _format_sse("delta", {"content": clean_delta})
+                    for patch in ui_patches:
+                        yield _format_sse(
+                            "ui_patch",
+                            {
+                                "widget_id": patch.widget_id,
+                                "status": patch.status,
+                                "widget": patch.widget,
+                                "request_id": request_id,
+                            },
+                        )
                 if chunk.usage is not None:
                     step_usage = chunk.usage
                 if chunk.tool_calls:
@@ -578,6 +596,23 @@ async def _stream_and_persist_reply(
                     [(call.name, call.arguments) for call in write_calls]
                 )
             break
+
+        if not was_aborted:
+            tail_text, tail_patches = ui_compiler.finalize()
+            if tail_text:
+                parts.append(tail_text)
+                chunk_count += 1
+                yield _format_sse("delta", {"content": tail_text})
+            for patch in tail_patches:
+                yield _format_sse(
+                    "ui_patch",
+                    {
+                        "widget_id": patch.widget_id,
+                        "status": patch.status,
+                        "widget": patch.widget,
+                        "request_id": request_id,
+                    },
+                )
     except asyncio.CancelledError:
         was_aborted = True
         raise
@@ -596,7 +631,8 @@ async def _stream_and_persist_reply(
             if has_observed_usage
             else None
         )
-        if full_content and semantic_proposal is None:
+        compiled_widgets = ui_compiler.widgets
+        if (full_content or compiled_widgets) and semantic_proposal is None:
             if final_usage is None:
                 prompt_tokens = estimate_messages_tokens(loop_messages)
                 completion_tokens = estimate_tokens(full_content)
@@ -620,6 +656,7 @@ async def _stream_and_persist_reply(
                         citations=merged_citations,
                         tool_steps=tool_steps_log or None,
                         context_budget=context_budget,
+                        ui_widgets=compiled_widgets or None,
                     )
                 )
             except Exception:
@@ -718,6 +755,7 @@ async def _stream_and_persist_reply(
                 "chunk_count": chunk_count,
                 "tool_steps": tool_steps_log or None,
                 "citations": merged_citations,
+                "ui_widgets": ui_compiler.widgets or None,
                 "duration_ms": round((time.perf_counter() - started) * 1000, 1),
                 "request_id": request_id,
             },

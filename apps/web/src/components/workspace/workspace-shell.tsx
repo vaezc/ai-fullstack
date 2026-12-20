@@ -26,6 +26,7 @@ import {
   type ChatMessage,
   type ContextBudget,
   type Conversation,
+  type GenerativeUiWidget,
   type HealthSnapshot,
   type KnowledgeDocument,
   type PublicUser,
@@ -86,6 +87,7 @@ function mapBackendMessage(item: BackendMessage): ChatMessage {
     memories: meta?.memories,
     toolSteps: meta?.tool_steps,
     contextBudget: meta?.context_budget,
+    uiWidgets: meta?.ui_widgets,
     interrupt: meta?.interrupt,
     aborted: meta?.aborted,
   };
@@ -795,6 +797,28 @@ export function WorkspaceShell() {
                 citations: nextCitations,
               };
             });
+          } else if (event === "ui_patch") {
+            const rawWidget =
+              data.widget && typeof data.widget === "object"
+                ? (data.widget as GenerativeUiWidget)
+                : null;
+            if (rawWidget && rawWidget.id) {
+              const patchStatus =
+                data.status === "streaming" ? "streaming" : "complete";
+              const patchedWidget: GenerativeUiWidget = {
+                ...rawWidget,
+                _status: patchStatus,
+              };
+              updateAssistantMessage((msg) => {
+                const existing = msg.uiWidgets ?? [];
+                const idx = existing.findIndex((w) => w.id === patchedWidget.id);
+                const nextWidgets =
+                  idx >= 0
+                    ? existing.map((w, i) => (i === idx ? patchedWidget : w))
+                    : [...existing, patchedWidget];
+                return { ...msg, uiWidgets: nextWidgets };
+              });
+            }
           } else if (event === "interrupt") {
             const interruptInfo: AgentInterrupt = {
               run_id: String(data.run_id ?? ""),

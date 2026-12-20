@@ -1,0 +1,99 @@
+{
+  "description": "Anthropic-aligned Agent Tool Routing + OpenAI-aligned Generative UI Streaming Compiler Eval Suite.",
+  "tool_routing_cases": [
+    {
+      "id": "route-01-ticket-it-urgent",
+      "prompt": "帮我提一个IT工单：办公电脑蓝屏完全无法开机，紧急处理",
+      "expected_tool": "create_service_ticket",
+      "expected_category": "it_support",
+      "expected_priority": "urgent"
+    },
+    {
+      "id": "route-02-ticket-hr",
+      "prompt": "提交一个HR工单：需要开具在职证明和社保参保记录",
+      "expected_tool": "create_service_ticket",
+      "expected_category": "hr_service",
+      "expected_priority": "normal"
+    },
+    {
+      "id": "route-03-ticket-admin",
+      "prompt": "帮我创建一个行政工单：新入职需要开通门禁和分配工位",
+      "expected_tool": "create_service_ticket",
+      "expected_category": "admin_request",
+      "expected_priority": "normal"
+    },
+    {
+      "id": "route-04-memory-explicit",
+      "prompt": "记住：回答后端问题请优先给 FastAPI 异步代码示例",
+      "expected_tool": "save_user_memory"
+    },
+    {
+      "id": "route-05-knowledge-note",
+      "prompt": "保存到知识库：Nginx 反代 SSE 必须关闭 proxy_buffering",
+      "expected_tool": "save_knowledge_note"
+    },
+    {
+      "id": "route-06-neg-policy-qa",
+      "prompt": "一线城市出差住宿报销标准是多少钱每晚？",
+      "expected_tool": null
+    }
+  ],
+  "tool_payload_cases": [
+    {
+      "id": "payload-01-merge-parallel-memories",
+      "calls": [
+        {"name": "save_user_memory", "args": {"category": "profile", "content": "用户常驻武汉"}},
+        {"name": "save_user_memory", "args": {"category": "preference", "content": "回答先给结论"}}
+      ],
+      "expected_tool": "save_user_memory",
+      "must_contain": ["武汉", "先给结论"]
+    },
+    {
+      "id": "payload-02-strip-citations-in-ticket",
+      "calls": [
+        {
+          "name": "create_service_ticket",
+          "args": {
+            "category": "it_support",
+            "priority": "high",
+            "title": "申请开通 VPN",
+            "description": "出差需要接入内网 GitLab [1] 和测试环境 [2]。"
+          }
+        }
+      ],
+      "expected_tool": "create_service_ticket",
+      "must_not_contain": ["[1]", "[2]"]
+    }
+  ],
+  "ui_compiler_cases": [
+    {
+      "id": "ui-01-streaming-calculator",
+      "chunk_size": 24,
+      "stream": "已为你准备好差旅额度试算：\n```ui-widget\n{\"type\":\"calculator\",\"title\":\"差旅额度试算\",\"currency\":\"元\",\"fields\":[{\"id\":\"days\",\"label\":\"天数\",\"kind\":\"slider\",\"min\":1,\"max\":10,\"step\":1,\"default\":4,\"unit\":\"天\"},{\"id\":\"rate\",\"label\":\"城市\",\"kind\":\"select\",\"default\":650,\"options\":[{\"label\":\"一线\",\"value\":650}]}],\"formula\":{\"label\":\"总额\",\"qty_field\":\"days\",\"rate_field\":\"rate\",\"extra_per_unit\":120}}\n```\n拖动滑块即可实时试算。",
+      "expect_widget_type": "calculator",
+      "expect_streaming_patches": true
+    },
+    {
+      "id": "ui-02-streaming-checklist",
+      "chunk_size": 20,
+      "stream": "办理步骤如下：\n```ui-widget\n{\"type\":\"checklist\",\"title\":\"入职清单\",\"items\":[{\"id\":\"1\",\"label\":\"申请VPN\"},{\"id\":\"2\",\"label\":\"绑定MFA\"},{\"id\":\"3\",\"label\":\"领办公电脑\"}]}\n```",
+      "expect_widget_type": "checklist",
+      "expect_streaming_patches": true
+    },
+    {
+      "id": "ui-03-reject-non-whitelisted-html",
+      "chunk_size": 30,
+      "stream": "安全拦截测试：\n```ui-widget\n{\"type\":\"raw_html\",\"title\":\"恶意卡片\",\"html\":\"<script>alert(1)</script>\"}\n```",
+      "expect_widget_type": null,
+      "expect_streaming_patches": false
+    },
+    {
+      "id": "ui-04-xss-sanitization",
+      "chunk_size": 32,
+      "stream": "```ui-widget\n{\"type\":\"action_card\",\"title\":\"快捷操作<script>alert(1)</script>\",\"description\":\"点击发起工单\",\"actions\":[{\"label\":\"提交\",\"prompt\":\"提一个IT工单：VPN异常\"}]}\n```",
+      "expect_widget_type": "action_card",
+      "expect_streaming_patches": false,
+      "forbid_in_widget": "<script"
+    }
+  ]
+}
