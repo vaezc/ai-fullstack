@@ -60,3 +60,4 @@ Unlike generic chat wrappers or developer-only playgrounds, AI Workspace enforce
 2. **Calm, scannable hierarchy**: Prioritize breathing room, crisp alignment, and restrained contrast over boxed-in chrome.
 3. **Plain-language agency**: Sensitive actions (saving memories or knowledge notes) explain intent in natural language with clear confirm/dismiss controls.
 4. **Honest state feedback**: Streaming, stopped, empty, loading, and error states are immediately legible without technical stack traces.
+5. **Safe streaming Generative UI**: Interactive widgets (`comparison_table`, `checklist`, `calculator`, `action_card`) stream incrementally via `ui_patch` over a strict client whitelist, preserve local user selections across updates, and route write actions through HITL confirmation.
