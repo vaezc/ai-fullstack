@@ -61,6 +61,14 @@ type ChatPanelProps = {
   onOpenInspectorForLog: (logId: string) => void;
 };
 
+function getToolStepLabel(toolName: string, devMode: boolean): string {
+  if (devMode) return toolName;
+  if (toolName === "search_knowledge_base") return "检索知识库";
+  if (toolName === "list_my_tickets") return "查询历史工单";
+  if (toolName === "list_my_memories") return "读取长期记忆";
+  return toolName;
+}
+
 function getInterruptTitle(interrupt: AgentInterrupt, devMode: boolean): string {
   if (devMode) {
     if (interrupt.status === "waiting_approval") return "人工审批挂起 (HITL)";
@@ -322,6 +330,12 @@ export function ChatPanel({
                                 </span>
                               )}
                             {devMode &&
+                              message.contextBudget && (
+                                <span className="usage-tag">
+                                  上下文 {message.contextBudget.used_tokens}/{message.contextBudget.max_tokens} tok
+                                </span>
+                              )}
+                            {devMode &&
                               message.usage &&
                               message.usage.total_tokens > 0 && (
                                 <span className="usage-tag">
@@ -340,6 +354,45 @@ export function ChatPanel({
                             )}
                           </header>
                         )}
+                        {message.role === "assistant" &&
+                          message.toolSteps &&
+                          message.toolSteps.length > 0 && (
+                            <details
+                              className="tool-steps-details"
+                              aria-label="Agent 工具执行轨迹"
+                              open={message.toolSteps.some((s) => s.status === "running")}
+                            >
+                              <summary className="tool-steps-summary">
+                                {message.toolSteps.some((s) => s.status === "running")
+                                  ? `正在调用工具（已完成 ${message.toolSteps.filter((s) => s.status === "completed").length}/${message.toolSteps.length} 步）…`
+                                  : `已自动执行 ${message.toolSteps.length} 步工具查询`}
+                              </summary>
+                              <ol className="tool-steps-list">
+                                {message.toolSteps.map((step) => (
+                                  <li
+                                    key={step.tool_call_id || `${step.step}-${step.tool_name}`}
+                                    className="tool-step-item"
+                                  >
+                                    <div className="tool-step-head">
+                                      <strong>
+                                        {getToolStepLabel(step.tool_name, devMode)}
+                                      </strong>
+                                      <span className="tool-step-meta">
+                                        {step.status === "running"
+                                          ? "执行中…"
+                                          : step.status === "error"
+                                            ? "异常"
+                                            : typeof step.duration_ms === "number"
+                                              ? `${step.duration_ms.toFixed(1)} ms`
+                                              : "已完成"}
+                                      </span>
+                                    </div>
+                                    <span className="tool-step-summary">{step.summary}</span>
+                                  </li>
+                                ))}
+                              </ol>
+                            </details>
+                          )}
                         {message.role === "assistant" ? (
                           <MessageMarkdown
                             content={message.content ||

@@ -45,10 +45,12 @@ class Settings(BaseSettings):
     llm_model: str = "gpt-4o-mini"
     llm_timeout_seconds: float = 60.0
     llm_context_messages: int = 20
+    llm_max_context_tokens: int = 6000
     llm_max_input_chars: int = 4000
     llm_max_output_tokens: int = 0
     llm_daily_user_limit: int = 0
     llm_daily_global_limit: int = 0
+    agent_max_steps: int = 4
     llm_system_prompt: str = (
         "You are a helpful AI Full-Stack assistant. Answer clearly and concisely."
     )
@@ -59,6 +61,12 @@ class Settings(BaseSettings):
     rag_chunk_size: int = 500
     rag_chunk_overlap: int = 80
     rag_top_k: int = 3
+    rag_retrieval_mode: Literal["hybrid", "vector", "lexical"] = "hybrid"
+    rag_rrf_k: int = 60
+    rag_min_score: float = 0.0
+    rag_rerank_api_base: str = ""
+    rag_rerank_api_key: str = ""
+    rag_rerank_model: str = ""
     rag_max_file_bytes: int = 2 * 1024 * 1024
     document_async_upload_enabled: bool = True
     document_parser_url: str = "http://127.0.0.1:8010"

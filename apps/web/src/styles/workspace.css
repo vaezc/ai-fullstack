@@ -801,6 +801,59 @@
   gap: 8px;
 }
 
+.tool-steps-details {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ui-border);
+  background: var(--surface-inset);
+}
+
+.tool-steps-summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ui-muted-foreground);
+  user-select: none;
+}
+
+.tool-steps-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tool-step-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+}
+
+.tool-step-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tool-step-meta {
+  font-size: 11.5px;
+  color: var(--ui-muted-foreground);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.tool-step-summary {
+  color: var(--ui-muted-foreground);
+}
+
 .message-bubble p {
   margin: 0;
   white-space: pre-wrap;

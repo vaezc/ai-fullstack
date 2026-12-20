@@ -487,9 +487,9 @@ export function KnowledgePanel({
                     <section className="knowledge-card" aria-label="向量召回调试">
                       <div className="knowledge-card-head">
                         <div>
-                          <h2>pgvector 召回调试</h2>
+                          <h2>pgvector 混合召回调试 (Hybrid RRF)</h2>
                           <p>
-                            开发者工具：输入问题，查看余弦相似度 Top-3 命中的文档切片与分数。
+                            开发者工具：输入问题，查看 pgvector 语义 + BM25 词法 RRF 融合 Top-3 命中切片与双路排名。
                           </p>
                         </div>
                         {searchProvider && (
@@ -541,7 +541,9 @@ export function KnowledgePanel({
                                       {hit.page_number ? ` · 第 ${hit.page_number} 页` : ""}
                                     </strong>
                                     <span className="rag-tag">
-                                      相似度 {Math.round(hit.score * 100)}%
+                                      {hit.retrieval_mode === "hybrid"
+                                        ? `RRF ${Math.round(hit.score * 100)}%${hit.vector_rank ? ` · 向量#${hit.vector_rank}` : ""}${hit.lexical_rank ? ` / 词法#${hit.lexical_rank}` : ""}`
+                                        : `相似度 ${Math.round(hit.score * 100)}%`}
                                     </span>
                                   </header>
                                   <p>{hit.content}</p>

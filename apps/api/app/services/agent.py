@@ -1,15 +1,17 @@
 import json
 import re
+import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.models import UserMemory
-from app.services.rag import RAGError, embed_texts
+from app.db.session import async_session_factory
+from app.models import ServiceTicket, UserMemory
+from app.services.rag import RAGError, build_citation_preview, embed_texts, search_user_chunks
 
 
 @dataclass(slots=True)
@@ -26,6 +28,31 @@ class ToolProposal:
     tool_args: dict[str, Any]
     reason: str
     summary_text: str
+
+
+@dataclass(slots=True)
+class ToolExecutionResult:
+    tool_name: str
+    status: str
+    summary: str
+    output_json: str
+    duration_ms: float
+    citations: list[dict[str, Any]] = field(default_factory=list)
+
+
+READ_ONLY_TOOL_NAMES = frozenset(
+    {"search_knowledge_base", "list_my_tickets", "list_my_memories"}
+)
+HITL_WRITE_TOOL_NAMES = frozenset(
+    {"save_user_memory", "save_knowledge_note", "create_service_ticket"}
+)
+
+TICKET_STATUS_LABELS = {
+    "open": "待受理",
+    "in_progress": "处理中",
+    "resolved": "已解决",
+    "cancelled": "已取消",
+}
 
 
 _MEMORY_PATTERNS = [
@@ -101,6 +128,86 @@ def _derive_ticket_title(description: str) -> str:
     candidate = first_clause or single_line
     return candidate[:60] if len(candidate) <= 60 else f"{candidate[:58]}…"
 
+
+READ_ONLY_TOOLS_SCHEMA: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "search_knowledge_base",
+            "description": (
+                "【只读工具】按关键词或语义问题主动检索当前用户的个人/企业知识库（混合检索：pgvector + BM25 RRF）。"
+                "当需要查询公司制度、报销标准、故障错误码或上传文档细节，且当前上下文尚未包含足够依据时调用。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "精准的中文或中英文检索查询词。",
+                    },
+                    "top_k": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 6,
+                        "description": "返回最相关的切片条数，默认 3。",
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_my_tickets",
+            "description": (
+                "【只读工具】查询当前用户已提交的 IT/HR/行政服务工单列表及最新处理状态。"
+                "当用户询问历史工单进度、工单编号或决定是否需要新开/催办工单前调用。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "status": {
+                        "type": "string",
+                        "enum": ["open", "in_progress", "resolved", "cancelled"],
+                        "description": "可选，按工单状态筛选。",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 10,
+                        "description": "最多返回条数，默认 5。",
+                    },
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_my_memories",
+            "description": (
+                "【只读工具】检索当前用户的跨会话长期记忆（身份、偏好、长期项目背景）。"
+                "当用户询问「你记得我什么」或需要主动核对历史偏好时调用。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "可选，按语义主题筛选记忆；留空则返回最近记录。",
+                    },
+                    "top_k": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 10,
+                        "description": "最多返回条数，默认 5。",
+                    },
+                },
+            },
+        },
+    },
+]
 
 HITL_TOOLS_SCHEMA: list[dict[str, Any]] = [
     {
@@ -402,3 +509,190 @@ def build_memory_context(memories: list[RetrievedMemory]) -> str:
     """Format cross-thread long-term memories into a compact system prompt block."""
     lines = [f"- ({item.category}) {item.content}" for item in memories]
     return "\n".join(lines)
+
+
+AGENT_TOOLS_SCHEMA: list[dict[str, Any]] = [*READ_ONLY_TOOLS_SCHEMA, *HITL_TOOLS_SCHEMA]
+
+
+async def execute_read_only_tool(
+    *,
+    tool_name: str,
+    raw_arguments: str,
+    user_id: uuid.UUID,
+    settings: Settings,
+) -> ToolExecutionResult:
+    """Execute a read-only agent tool in a short standalone DB session scoped strictly to user_id."""
+    started = time.perf_counter()
+    try:
+        args = json.loads(raw_arguments) if raw_arguments.strip() else {}
+        if not isinstance(args, dict):
+            args = {}
+    except json.JSONDecodeError:
+        elapsed = round((time.perf_counter() - started) * 1000, 1)
+        return ToolExecutionResult(
+            tool_name=tool_name,
+            status="error",
+            summary="工具参数 JSON 解析失败",
+            output_json=json.dumps({"error": "invalid_json_arguments"}, ensure_ascii=False),
+            duration_ms=elapsed,
+        )
+
+    try:
+        async with async_session_factory() as tool_session:
+            if tool_name == "search_knowledge_base":
+                query = str(args.get("query") or "").strip()
+                top_k = max(1, min(6, int(args.get("top_k") or settings.rag_top_k)))
+                if not query:
+                    elapsed = round((time.perf_counter() - started) * 1000, 1)
+                    return ToolExecutionResult(
+                        tool_name=tool_name,
+                        status="completed",
+                        summary="检索词为空，未返回切片",
+                        output_json=json.dumps({"hits": []}, ensure_ascii=False),
+                        duration_ms=elapsed,
+                    )
+                chunks, provider = await search_user_chunks(
+                    session=tool_session,
+                    user_id=user_id,
+                    query=query,
+                    settings=settings,
+                    top_k=top_k,
+                )
+                citations = [
+                    {
+                        "chunk_id": str(c.chunk_id),
+                        "document_id": str(c.document_id),
+                        "filename": c.filename,
+                        "chunk_index": c.chunk_index,
+                        "score": c.score,
+                        "preview": build_citation_preview(c),
+                        "page_number": c.page_number,
+                        "block_type": c.block_type,
+                        "bbox": c.bbox,
+                        "vector_score": c.vector_score,
+                        "lexical_score": c.lexical_score,
+                        "vector_rank": c.vector_rank,
+                        "lexical_rank": c.lexical_rank,
+                        "retrieval_mode": c.retrieval_mode,
+                    }
+                    for c in chunks
+                ]
+                payload = {
+                    "query": query,
+                    "retrieval_mode": settings.rag_retrieval_mode,
+                    "embedding_provider": provider,
+                    "hits": [
+                        {
+                            "filename": c.filename,
+                            "page_number": c.page_number,
+                            "score": c.score,
+                            "content": c.content,
+                        }
+                        for c in chunks
+                    ],
+                }
+                elapsed = round((time.perf_counter() - started) * 1000, 1)
+                summary = (
+                    f"命中 {len(chunks)} 条知识库切片（{chunks[0].filename} 等）"
+                    if chunks
+                    else "知识库中暂未命中相关片段"
+                )
+                return ToolExecutionResult(
+                    tool_name=tool_name,
+                    status="completed",
+                    summary=summary,
+                    output_json=json.dumps(payload, ensure_ascii=False),
+                    duration_ms=elapsed,
+                    citations=citations,
+                )
+
+            if tool_name == "list_my_tickets":
+                status_filter = str(args.get("status") or "").strip().lower()
+                limit = max(1, min(10, int(args.get("limit") or 5)))
+                stmt = select(ServiceTicket).where(ServiceTicket.user_id == user_id)
+                if status_filter in {"open", "in_progress", "resolved", "cancelled"}:
+                    stmt = stmt.where(ServiceTicket.status == status_filter)
+                stmt = stmt.order_by(ServiceTicket.created_at.desc()).limit(limit)
+                tickets = (await tool_session.execute(stmt)).scalars().all()
+                payload = {
+                    "count": len(tickets),
+                    "tickets": [
+                        {
+                            "ticket_no": t.ticket_no,
+                            "category": TICKET_CATEGORY_LABELS.get(t.category, t.category),
+                            "priority": TICKET_PRIORITY_LABELS.get(t.priority, t.priority),
+                            "status": TICKET_STATUS_LABELS.get(t.status, t.status),
+                            "status_code": t.status,
+                            "title": t.title,
+                            "description": t.description[:240],
+                            "created_at": t.created_at.isoformat(),
+                        }
+                        for t in tickets
+                    ],
+                }
+                elapsed = round((time.perf_counter() - started) * 1000, 1)
+                summary = (
+                    f"查到 {len(tickets)} 条历史工单（最新：{tickets[0].ticket_no}）"
+                    if tickets
+                    else "当前账号暂无服务工单记录"
+                )
+                return ToolExecutionResult(
+                    tool_name=tool_name,
+                    status="completed",
+                    summary=summary,
+                    output_json=json.dumps(payload, ensure_ascii=False),
+                    duration_ms=elapsed,
+                )
+
+            if tool_name == "list_my_memories":
+                query = str(args.get("query") or "").strip()
+                top_k = max(1, min(10, int(args.get("top_k") or 5)))
+                if query:
+                    memories = await search_user_memories(
+                        session=tool_session,
+                        user_id=user_id,
+                        query=query,
+                        settings=settings,
+                        top_k=top_k,
+                    )
+                    items = [
+                        {"category": m.category, "content": m.content, "score": m.score}
+                        for m in memories
+                    ]
+                else:
+                    stmt = (
+                        select(UserMemory)
+                        .where(UserMemory.user_id == user_id)
+                        .order_by(UserMemory.created_at.desc())
+                        .limit(top_k)
+                    )
+                    rows = (await tool_session.execute(stmt)).scalars().all()
+                    items = [{"category": m.category, "content": m.content} for m in rows]
+                elapsed = round((time.perf_counter() - started) * 1000, 1)
+                summary = f"读取到 {len(items)} 条长期记忆" if items else "当前暂无长期记忆条目"
+                return ToolExecutionResult(
+                    tool_name=tool_name,
+                    status="completed",
+                    summary=summary,
+                    output_json=json.dumps({"count": len(items), "memories": items}, ensure_ascii=False),
+                    duration_ms=elapsed,
+                )
+
+    except Exception as exc:
+        elapsed = round((time.perf_counter() - started) * 1000, 1)
+        return ToolExecutionResult(
+            tool_name=tool_name,
+            status="error",
+            summary=f"只读工具执行异常：{exc.__class__.__name__}",
+            output_json=json.dumps({"error": str(exc)[:200]}, ensure_ascii=False),
+            duration_ms=elapsed,
+        )
+
+    elapsed = round((time.perf_counter() - started) * 1000, 1)
+    return ToolExecutionResult(
+        tool_name=tool_name,
+        status="error",
+        summary=f"未知只读工具：{tool_name}",
+        output_json=json.dumps({"error": f"unknown_tool:{tool_name}"}, ensure_ascii=False),
+        duration_ms=elapsed,
+    )

@@ -1,0 +1,187 @@
+{
+  "description": "Enterprise IT/HR + AI Engineering RAG retrieval benchmark comparing Vector-Only vs Lexical-Only vs Hybrid (RRF).",
+  "corpus": [
+    {
+      "id": "doc-vpn-policy",
+      "filename": "企业IT服务与账号权限管理规范.md",
+      "chunk_index": 0,
+      "content": "正式员工因出差或居家办公需要访问内网（GitLab、ERP、测试环境）时，可申请开通公司 VPN 权限。研发、运维与售后岗位默认 4 个工作小时内开通，其他岗位需直属主管审批。严禁将 VPN 账号或 MFA 令牌外借；连续 90 天未使用将自动回收权限。"
+    },
+    {
+      "id": "doc-vpn-error-codes",
+      "filename": "VPN接入故障排查手册.md",
+      "chunk_index": 0,
+      "content": "常见客户端错误码：ERR-VPN-401 表示 MFA 动态口令过期需重新同步时钟；ERR-VPN-403 表示账号未绑定研发安全组或连续 90 天未登录被自动冻结，需在 IT 服务台提单解冻；ERR-VPN-504 表示出口网关连接超时，请切换备用节点 gw-cn-east-02。"
+    },
+    {
+      "id": "doc-it-sla",
+      "filename": "企业IT服务与账号权限管理规范.md",
+      "chunk_index": 1,
+      "content": "办公电脑与软件故障 SLA：紧急故障（无法开机、蓝屏、账号被锁导致完全无法办公）由 IT 工程师 30 分钟内响应、2 小时内提供替代方案；普通故障 4 个工作小时内响应、1 个工作日内解决。付费商业软件（JetBrains、Figma、Adobe）单价超过 2000 元/年需部门总监审批。"
+    },
+    {
+      "id": "doc-leave-policy",
+      "filename": "员工休假与差旅报销管理制度.md",
+      "chunk_index": 0,
+      "content": "员工入职满 1 年享受法定带薪年假 5 天，司龄每满 1 年额外增加 1 天公司福利年假（上限 15 天）。病假超过 2 天（含）需在 HR 服务台提交工单并附二级及以上医院开具的诊断证明；在职证明、收入证明常规 1 个工作日内出具电子签章件。"
+    },
+    {
+      "id": "doc-travel-expense",
+      "filename": "员工休假与差旅报销管理制度.md",
+      "chunk_index": 1,
+      "content": "差旅住宿报销上限（含税）：一线城市（北上广深）650 元/晚，新一线及省会城市 480 元/晚，其他城市 380 元/晚。出差期间按 120 元/天定额发放餐补。员工须在出差结束后的 15 个工作日内提交报销单，跨自然季度逾期需财务与 HR 联合特批。"
+    },
+    {
+      "id": "doc-ticket-sample",
+      "filename": "近期高优工单归档.md",
+      "chunk_index": 0,
+      "content": "工单号 TK-20261218-A3F9（IT 支持 · 高优先级）：研发部测试环境数据库连接池告警，已定位为流式请求长事务未释放，排查负责人已完成连接池参数调优并关闭工单。"
+    },
+    {
+      "id": "doc-sse-two-phase",
+      "filename": "architecture-streaming.md",
+      "chunk_index": 0,
+      "content": "SSE 流式对话采用两阶段短事务落盘策略：流开始前通过短事务持久化用户消息并立即关闭释放数据库连接，LLM 异步推字期间完全不持有 DB Session，流结束或客户端断开后再开独立短事务写入助手回复与 token_usage_logs。"
+    },
+    {
+      "id": "doc-nginx-sse",
+      "filename": "architecture-streaming.md",
+      "chunk_index": 1,
+      "content": "生产环境 Nginx 反代 SSE 必须关闭响应缓冲，后端返回 X-Accel-Buffering: no，Nginx 配置 proxy_buffering off、proxy_cache off、gzip off 与 proxy_read_timeout 300s，避免逐字流式输出被整包缓冲卡顿。"
+    },
+    {
+      "id": "doc-rate-limit",
+      "filename": "security-rate-limit.md",
+      "chunk_index": 0,
+      "content": "接口限流基于 Redis Lua 原子固定窗口脚本实现，保证 INCR 与 EXPIRE 原子性，超限时返回 HTTP 429 与 Retry-After 响应头。当 Redis 不可用时执行 Fail-Open 降级放行并在链路追踪中记录 rate_limit.bypassed。"
+    },
+    {
+      "id": "doc-hitl-lock",
+      "filename": "agent-runtime-design.md",
+      "chunk_index": 0,
+      "content": "HITL 断点审批恢复接口 POST /agent/runs/{id}/resume 使用 PostgreSQL 行级锁 SELECT ... FOR UPDATE 串行化并发请求，若任务已进入 completed 或 rejected 终态则返回 409 Conflict，杜绝双击导致的重复写入。"
+    },
+    {
+      "id": "doc-usage-audit",
+      "filename": "billing-audit.md",
+      "chunk_index": 0,
+      "content": "token_usage_logs 表的 conversation_id 与 message_id 外键配置 ondelete='SET NULL'，保证用户删除历史会话或消息后，企业级 Token 成本审计账单依然完整保留。"
+    },
+    {
+      "id": "doc-ocr-subprocess",
+      "filename": "multimodal-ocr-ops.md",
+      "chunk_index": 0,
+      "content": "PaddleOCR PP-StructureV3 解析服务将 CPU 推理隔离在受监督子进程中，达到硬超时阈值直接 terminate 子进程并在下次请求自动重建；非 root 容器需显式配置 HOME 与 PADDLE_PDX_CACHE_HOME 指向持久化卷。"
+    },
+    {
+      "id": "doc-memory-consolidation",
+      "filename": "agent-memory-design.md",
+      "chunk_index": 0,
+      "content": "跨会话长期记忆通过后台异步流水线进行原子事实抽取与冲突对账，对已有相似记忆执行 ADD、UPDATE、DELETE、NOOP 四种裁决，并配合 16 条黄金评测集持续监控召回率与假阳性率。"
+    },
+    {
+      "id": "doc-hybrid-rrf",
+      "filename": "rag-retrieval-spec.md",
+      "chunk_index": 0,
+      "content": "知识库混合检索同时执行 pgvector HNSW 余弦相似度语义召回与 BM25 词法匹配，采用倒数排名融合算法 RRF（k=60）合并双路结果，兼顾语义泛化与精确编号召回。"
+    }
+  ],
+  "queries": [
+    {
+      "id": "q-01-exact-error-code",
+      "category": "exact_code",
+      "query": "ERR-VPN-403 是什么原因导致的？怎么处理？",
+      "expected_ids": ["doc-vpn-error-codes"]
+    },
+    {
+      "id": "q-02-exact-ticket-no",
+      "category": "exact_code",
+      "query": "查询工单 TK-20261218-A3F9 的排查结论",
+      "expected_ids": ["doc-ticket-sample"]
+    },
+    {
+      "id": "q-03-exact-env-var",
+      "category": "exact_code",
+      "query": "PADDLE_PDX_CACHE_HOME 环境变量为什么要配置？",
+      "expected_ids": ["doc-ocr-subprocess"]
+    },
+    {
+      "id": "q-04-exact-header",
+      "category": "exact_code",
+      "query": "X-Accel-Buffering 和 proxy_buffering off 的作用",
+      "expected_ids": ["doc-nginx-sse"]
+    },
+    {
+      "id": "q-05-exact-http-429",
+      "category": "exact_code",
+      "query": "HTTP 429 和 Retry-After 限流机制",
+      "expected_ids": ["doc-rate-limit"]
+    },
+    {
+      "id": "q-06-exact-sql-lock",
+      "category": "exact_code",
+      "query": "SELECT FOR UPDATE 和 409 Conflict 防并发重入",
+      "expected_ids": ["doc-hitl-lock"]
+    },
+    {
+      "id": "q-07-policy-hotel",
+      "category": "policy_qa",
+      "query": "去北京上海出差住酒店每晚报销上限是多少钱？",
+      "expected_ids": ["doc-travel-expense"]
+    },
+    {
+      "id": "q-08-policy-expense-deadline",
+      "category": "policy_qa",
+      "query": "出差结束后最晚多少个工作日提交报销单？",
+      "expected_ids": ["doc-travel-expense"]
+    },
+    {
+      "id": "q-09-policy-vpn-reclaim",
+      "category": "policy_qa",
+      "query": "公司 VPN 连续多少天不用会被自动回收？",
+      "expected_ids": ["doc-vpn-policy"]
+    },
+    {
+      "id": "q-10-policy-it-sla",
+      "category": "policy_qa",
+      "query": "电脑蓝屏无法开机这类紧急故障 IT 多久响应？",
+      "expected_ids": ["doc-it-sla"]
+    },
+    {
+      "id": "q-11-policy-software-budget",
+      "category": "policy_qa",
+      "query": "采购 JetBrains 或 Figma 付费软件多少钱需要总监审批？",
+      "expected_ids": ["doc-it-sla"]
+    },
+    {
+      "id": "q-12-policy-sick-leave",
+      "category": "policy_qa",
+      "query": "请病假几天以上需要提交医院诊断证明？",
+      "expected_ids": ["doc-leave-policy"]
+    },
+    {
+      "id": "q-13-arch-sse-db",
+      "category": "architecture",
+      "query": "流式输出对话如何避免长时间占用数据库连接池？",
+      "expected_ids": ["doc-sse-two-phase"]
+    },
+    {
+      "id": "q-14-arch-redis-failopen",
+      "category": "architecture",
+      "query": "Redis 故障宕机时限流怎么降级保证可用性？",
+      "expected_ids": ["doc-rate-limit"]
+    },
+    {
+      "id": "q-15-arch-usage-delete",
+      "category": "architecture",
+      "query": "用户删除历史会话之后 Token 用量账单为什么不会丢？",
+      "expected_ids": ["doc-usage-audit"]
+    },
+    {
+      "id": "q-16-arch-memory-reconcile",
+      "category": "architecture",
+      "query": "长期记忆怎么避免重复存储和新旧冲突？",
+      "expected_ids": ["doc-memory-consolidation"]
+    }
+  ]
+}

@@ -312,6 +312,7 @@ async def search_documents(
         raise HTTPException(status_code=422, detail="检索问题不能为空。")
 
     settings = get_settings()
+    effective_mode = payload.mode or settings.rag_retrieval_mode
     try:
         chunks, embedding_provider = await search_user_chunks(
             session=session,
@@ -319,17 +320,19 @@ async def search_documents(
             query=trimmed,
             settings=settings,
             top_k=payload.top_k,
+            mode=effective_mode,
         )
     except RAGError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from None
 
     record_step(
-        "rag.searched",
-        statement=f"hits={len(chunks)} provider={embedding_provider}",
+        "rag.hybrid_searched" if effective_mode == "hybrid" else "rag.searched",
+        statement=f"mode={effective_mode} hits={len(chunks)} provider={embedding_provider}",
     )
     return {
         "query": trimmed,
         "embedding_provider": embedding_provider,
+        "retrieval_mode": effective_mode,
         "results": [
             RetrievedChunkRead(
                 chunk_id=item.chunk_id,
@@ -341,6 +344,11 @@ async def search_documents(
                 page_number=item.page_number,
                 block_type=item.block_type,
                 bbox=item.bbox,
+                vector_score=item.vector_score,
+                lexical_score=item.lexical_score,
+                vector_rank=item.vector_rank,
+                lexical_rank=item.lexical_rank,
+                retrieval_mode=item.retrieval_mode,
             )
             for item in chunks
         ],

@@ -30,8 +30,10 @@
 | SSE 流式对话 | `apps/api/app/routers/chat.py`、`apps/api/app/services/llm.py` | 两段式短事务落盘、`X-Accel-Buffering: no`、中断生成、真实 Token 记账 |
 | 多模态 RAG | `apps/api/app/routers/documents.py`、`apps/api/app/services/rag.py`、`apps/api/app/document_worker.py` | 分块/向量化、`pgvector` HNSW 检索、异步状态机（`pending → processing → ready/failed`）、租约恢复 |
 | 独立 OCR 服务 | `apps/parser/server.py`、`apps/parser/Dockerfile` | PaddleOCR PP-StructureV3 按页解析、表格整体切片、受监督子进程硬超时回收 |
-| 长期记忆与 HITL | `apps/api/app/services/agent.py`、`apps/api/app/services/memory_writer.py`、`apps/api/app/routers/agent.py` | 跨会话记忆召回、后台整合裁决、`agent_runs` 断点审批与并发锁恢复 |
-| 记忆评测 | `apps/api/evals/run_memory_eval.py`、`apps/api/evals/memory_golden.json` | 黄金集驱动的记忆写入/整合质量回归评测 |
+| 长期记忆与 HITL | `apps/api/app/services/agent.py`、`apps/api/app/services/memory_writer.py`、`apps/api/app/routers/agent.py` | ReAct 多步循环（只读工具自动执行 + 写操作 HITL 行锁恢复）、跨会话记忆召回与后台裁决 |
+| 上下文预算 & Hybrid RAG | `apps/api/app/services/context_budget.py`、`apps/api/app/services/rag.py`、`apps/api/evals/run_rag_eval.py` | 优先级 Token 预算动态裁剪、PG 原生 Hybrid Search（pgvector + BM25 RRF + 可插拔 Rerank）与 RAG Eval |
+| 标准 MCP Server | `apps/api/app/services/mcp_protocol.py`、`apps/api/app/routers/mcp.py`、`apps/api/app/mcp_server.py` | JSON-RPC 2.0 MCP 协议（`2025-03-26`），同时提供 Streamable HTTP (`POST /mcp`) 与本地 Stdio 模式 |
+| 记忆与检索评测 | `apps/api/evals/run_memory_eval.py`、`apps/api/evals/run_rag_eval.py` | 黄金集驱动的长期记忆整合评测 + Hybrid RAG Recall@K/MRR 回归评测 |
 | 生产编排与反代 | `docker-compose.prod.yml`、`infra/nginx/nginx.conf` | 7 容器编排、非 root 镜像、共享卷隔离、Nginx SSE 关缓冲与 21 MiB 上传上限 |
 
 ---

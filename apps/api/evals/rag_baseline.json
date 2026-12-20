@@ -1,0 +1,804 @@
+{
+  "embedding_provider": "local-hash",
+  "rrf_k": 60,
+  "top_k": 3,
+  "summary": {
+    "vector": {
+      "total_queries": 16,
+      "recall_at_1": 0.9375,
+      "recall_at_3": 1.0,
+      "mrr_at_3": 0.9688,
+      "ndcg_at_3": 0.9769
+    },
+    "lexical": {
+      "total_queries": 16,
+      "recall_at_1": 0.9375,
+      "recall_at_3": 1.0,
+      "mrr_at_3": 0.9688,
+      "ndcg_at_3": 0.9769
+    },
+    "hybrid": {
+      "total_queries": 16,
+      "recall_at_1": 0.9375,
+      "recall_at_3": 1.0,
+      "mrr_at_3": 0.9688,
+      "ndcg_at_3": 0.9769
+    }
+  },
+  "results": {
+    "vector": [
+      {
+        "query_id": "q-01-exact-error-code",
+        "category": "exact_code",
+        "expected_ids": [
+          "doc-vpn-error-codes"
+        ],
+        "top_ids": [
+          "doc-vpn-error-codes",
+          "doc-travel-expense",
+          "doc-hitl-lock"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-02-exact-ticket-no",
+        "category": "exact_code",
+        "expected_ids": [
+          "doc-ticket-sample"
+        ],
+        "top_ids": [
+          "doc-ticket-sample",
+          "doc-usage-audit",
+          "doc-leave-policy"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-03-exact-env-var",
+        "category": "exact_code",
+        "expected_ids": [
+          "doc-ocr-subprocess"
+        ],
+        "top_ids": [
+          "doc-ocr-subprocess",
+          "doc-vpn-policy",
+          "doc-nginx-sse"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-04-exact-header",
+        "category": "exact_code",
+        "expected_ids": [
+          "doc-nginx-sse"
+        ],
+        "top_ids": [
+          "doc-nginx-sse",
+          "doc-vpn-error-codes",
+          "doc-usage-audit"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-05-exact-http-429",
+        "category": "exact_code",
+        "expected_ids": [
+          "doc-rate-limit"
+        ],
+        "top_ids": [
+          "doc-rate-limit",
+          "doc-sse-two-phase",
+          "doc-ocr-subprocess"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-06-exact-sql-lock",
+        "category": "exact_code",
+        "expected_ids": [
+          "doc-hitl-lock"
+        ],
+        "top_ids": [
+          "doc-hitl-lock",
+          "doc-ocr-subprocess",
+          "doc-ticket-sample"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-07-policy-hotel",
+        "category": "policy_qa",
+        "expected_ids": [
+          "doc-travel-expense"
+        ],
+        "top_ids": [
+          "doc-travel-expense",
+          "doc-ocr-subprocess",
+          "doc-nginx-sse"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-08-policy-expense-deadline",
+        "category": "policy_qa",
+        "expected_ids": [
+          "doc-travel-expense"
+        ],
+        "top_ids": [
+          "doc-travel-expense",
+          "doc-it-sla",
+          "doc-leave-policy"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-09-policy-vpn-reclaim",
+        "category": "policy_qa",
+        "expected_ids": [
+          "doc-vpn-policy"
+        ],
+        "top_ids": [
+          "doc-vpn-policy",
+          "doc-vpn-error-codes",
+          "doc-ocr-subprocess"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-10-policy-it-sla",
+        "category": "policy_qa",
+        "expected_ids": [
+          "doc-it-sla"
+        ],
+        "top_ids": [
+          "doc-it-sla",
+          "doc-hybrid-rrf",
+          "doc-leave-policy"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-11-policy-software-budget",
+        "category": "policy_qa",
+        "expected_ids": [
+          "doc-it-sla"
+        ],
+        "top_ids": [
+          "doc-it-sla",
+          "doc-hitl-lock",
+          "doc-leave-policy"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-12-policy-sick-leave",
+        "category": "policy_qa",
+        "expected_ids": [
+          "doc-leave-policy"
+        ],
+        "top_ids": [
+          "doc-leave-policy",
+          "doc-travel-expense",
+          "doc-vpn-policy"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-13-arch-sse-db",
+        "category": "architecture",
+        "expected_ids": [
+          "doc-sse-two-phase"
+        ],
+        "top_ids": [
+          "doc-ticket-sample",
+          "doc-sse-two-phase",
+          "doc-nginx-sse"
+        ],
+        "hit_at_1": false,
+        "hit_at_3": true,
+        "reciprocal_rank": 0.5,
+        "ndcg_at_3": 0.6309
+      },
+      {
+        "query_id": "q-14-arch-redis-failopen",
+        "category": "architecture",
+        "expected_ids": [
+          "doc-rate-limit"
+        ],
+        "top_ids": [
+          "doc-rate-limit",
+          "doc-it-sla",
+          "doc-usage-audit"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-15-arch-usage-delete",
+        "category": "architecture",
+        "expected_ids": [
+          "doc-usage-audit"
+        ],
+        "top_ids": [
+          "doc-usage-audit",
+          "doc-hybrid-rrf",
+          "doc-sse-two-phase"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-16-arch-memory-reconcile",
+        "category": "architecture",
+        "expected_ids": [
+          "doc-memory-consolidation"
+        ],
+        "top_ids": [
+          "doc-memory-consolidation",
+          "doc-nginx-sse",
+          "doc-usage-audit"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      }
+    ],
+    "lexical": [
+      {
+        "query_id": "q-01-exact-error-code",
+        "category": "exact_code",
+        "expected_ids": [
+          "doc-vpn-error-codes"
+        ],
+        "top_ids": [
+          "doc-vpn-error-codes",
+          "doc-hitl-lock",
+          "doc-vpn-policy"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-02-exact-ticket-no",
+        "category": "exact_code",
+        "expected_ids": [
+          "doc-ticket-sample"
+        ],
+        "top_ids": [
+          "doc-ticket-sample",
+          "doc-vpn-error-codes",
+          "doc-leave-policy"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-03-exact-env-var",
+        "category": "exact_code",
+        "expected_ids": [
+          "doc-ocr-subprocess"
+        ],
+        "top_ids": [
+          "doc-ocr-subprocess",
+          "doc-nginx-sse",
+          "doc-ticket-sample"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-04-exact-header",
+        "category": "exact_code",
+        "expected_ids": [
+          "doc-nginx-sse"
+        ],
+        "top_ids": [
+          "doc-nginx-sse",
+          "doc-usage-audit",
+          "doc-hitl-lock"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-05-exact-http-429",
+        "category": "exact_code",
+        "expected_ids": [
+          "doc-rate-limit"
+        ],
+        "top_ids": [
+          "doc-rate-limit",
+          "doc-it-sla",
+          "doc-travel-expense"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-06-exact-sql-lock",
+        "category": "exact_code",
+        "expected_ids": [
+          "doc-hitl-lock"
+        ],
+        "top_ids": [
+          "doc-hitl-lock",
+          "doc-memory-consolidation",
+          "doc-vpn-error-codes"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-07-policy-hotel",
+        "category": "policy_qa",
+        "expected_ids": [
+          "doc-travel-expense"
+        ],
+        "top_ids": [
+          "doc-travel-expense",
+          "doc-leave-policy",
+          "doc-vpn-policy"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-08-policy-expense-deadline",
+        "category": "policy_qa",
+        "expected_ids": [
+          "doc-travel-expense"
+        ],
+        "top_ids": [
+          "doc-travel-expense",
+          "doc-leave-policy",
+          "doc-it-sla"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-09-policy-vpn-reclaim",
+        "category": "policy_qa",
+        "expected_ids": [
+          "doc-vpn-policy"
+        ],
+        "top_ids": [
+          "doc-vpn-policy",
+          "doc-vpn-error-codes",
+          "doc-leave-policy"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-10-policy-it-sla",
+        "category": "policy_qa",
+        "expected_ids": [
+          "doc-it-sla"
+        ],
+        "top_ids": [
+          "doc-it-sla",
+          "doc-vpn-error-codes",
+          "doc-nginx-sse"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-11-policy-software-budget",
+        "category": "policy_qa",
+        "expected_ids": [
+          "doc-it-sla"
+        ],
+        "top_ids": [
+          "doc-it-sla",
+          "doc-vpn-policy",
+          "doc-hitl-lock"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-12-policy-sick-leave",
+        "category": "policy_qa",
+        "expected_ids": [
+          "doc-leave-policy"
+        ],
+        "top_ids": [
+          "doc-leave-policy",
+          "doc-travel-expense",
+          "doc-vpn-policy"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-13-arch-sse-db",
+        "category": "architecture",
+        "expected_ids": [
+          "doc-sse-two-phase"
+        ],
+        "top_ids": [
+          "doc-ticket-sample",
+          "doc-sse-two-phase",
+          "doc-nginx-sse"
+        ],
+        "hit_at_1": false,
+        "hit_at_3": true,
+        "reciprocal_rank": 0.5,
+        "ndcg_at_3": 0.6309
+      },
+      {
+        "query_id": "q-14-arch-redis-failopen",
+        "category": "architecture",
+        "expected_ids": [
+          "doc-rate-limit"
+        ],
+        "top_ids": [
+          "doc-rate-limit",
+          "doc-it-sla",
+          "doc-usage-audit"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-15-arch-usage-delete",
+        "category": "architecture",
+        "expected_ids": [
+          "doc-usage-audit"
+        ],
+        "top_ids": [
+          "doc-usage-audit",
+          "doc-sse-two-phase",
+          "doc-memory-consolidation"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-16-arch-memory-reconcile",
+        "category": "architecture",
+        "expected_ids": [
+          "doc-memory-consolidation"
+        ],
+        "top_ids": [
+          "doc-memory-consolidation",
+          "doc-nginx-sse",
+          "doc-hitl-lock"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      }
+    ],
+    "hybrid": [
+      {
+        "query_id": "q-01-exact-error-code",
+        "category": "exact_code",
+        "expected_ids": [
+          "doc-vpn-error-codes"
+        ],
+        "top_ids": [
+          "doc-vpn-error-codes",
+          "doc-hitl-lock",
+          "doc-vpn-policy"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-02-exact-ticket-no",
+        "category": "exact_code",
+        "expected_ids": [
+          "doc-ticket-sample"
+        ],
+        "top_ids": [
+          "doc-ticket-sample",
+          "doc-leave-policy",
+          "doc-vpn-error-codes"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-03-exact-env-var",
+        "category": "exact_code",
+        "expected_ids": [
+          "doc-ocr-subprocess"
+        ],
+        "top_ids": [
+          "doc-ocr-subprocess",
+          "doc-nginx-sse",
+          "doc-vpn-policy"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-04-exact-header",
+        "category": "exact_code",
+        "expected_ids": [
+          "doc-nginx-sse"
+        ],
+        "top_ids": [
+          "doc-nginx-sse",
+          "doc-usage-audit",
+          "doc-travel-expense"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-05-exact-http-429",
+        "category": "exact_code",
+        "expected_ids": [
+          "doc-rate-limit"
+        ],
+        "top_ids": [
+          "doc-rate-limit",
+          "doc-sse-two-phase",
+          "doc-it-sla"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-06-exact-sql-lock",
+        "category": "exact_code",
+        "expected_ids": [
+          "doc-hitl-lock"
+        ],
+        "top_ids": [
+          "doc-hitl-lock",
+          "doc-ocr-subprocess",
+          "doc-vpn-error-codes"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-07-policy-hotel",
+        "category": "policy_qa",
+        "expected_ids": [
+          "doc-travel-expense"
+        ],
+        "top_ids": [
+          "doc-travel-expense",
+          "doc-leave-policy",
+          "doc-nginx-sse"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-08-policy-expense-deadline",
+        "category": "policy_qa",
+        "expected_ids": [
+          "doc-travel-expense"
+        ],
+        "top_ids": [
+          "doc-travel-expense",
+          "doc-leave-policy",
+          "doc-it-sla"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-09-policy-vpn-reclaim",
+        "category": "policy_qa",
+        "expected_ids": [
+          "doc-vpn-policy"
+        ],
+        "top_ids": [
+          "doc-vpn-policy",
+          "doc-vpn-error-codes",
+          "doc-leave-policy"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-10-policy-it-sla",
+        "category": "policy_qa",
+        "expected_ids": [
+          "doc-it-sla"
+        ],
+        "top_ids": [
+          "doc-it-sla",
+          "doc-leave-policy",
+          "doc-nginx-sse"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-11-policy-software-budget",
+        "category": "policy_qa",
+        "expected_ids": [
+          "doc-it-sla"
+        ],
+        "top_ids": [
+          "doc-it-sla",
+          "doc-hitl-lock",
+          "doc-vpn-policy"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-12-policy-sick-leave",
+        "category": "policy_qa",
+        "expected_ids": [
+          "doc-leave-policy"
+        ],
+        "top_ids": [
+          "doc-leave-policy",
+          "doc-travel-expense",
+          "doc-vpn-policy"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-13-arch-sse-db",
+        "category": "architecture",
+        "expected_ids": [
+          "doc-sse-two-phase"
+        ],
+        "top_ids": [
+          "doc-ticket-sample",
+          "doc-sse-two-phase",
+          "doc-nginx-sse"
+        ],
+        "hit_at_1": false,
+        "hit_at_3": true,
+        "reciprocal_rank": 0.5,
+        "ndcg_at_3": 0.6309
+      },
+      {
+        "query_id": "q-14-arch-redis-failopen",
+        "category": "architecture",
+        "expected_ids": [
+          "doc-rate-limit"
+        ],
+        "top_ids": [
+          "doc-rate-limit",
+          "doc-it-sla",
+          "doc-usage-audit"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-15-arch-usage-delete",
+        "category": "architecture",
+        "expected_ids": [
+          "doc-usage-audit"
+        ],
+        "top_ids": [
+          "doc-usage-audit",
+          "doc-sse-two-phase",
+          "doc-vpn-error-codes"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      },
+      {
+        "query_id": "q-16-arch-memory-reconcile",
+        "category": "architecture",
+        "expected_ids": [
+          "doc-memory-consolidation"
+        ],
+        "top_ids": [
+          "doc-memory-consolidation",
+          "doc-nginx-sse",
+          "doc-ticket-sample"
+        ],
+        "hit_at_1": true,
+        "hit_at_3": true,
+        "reciprocal_rank": 1.0,
+        "ndcg_at_3": 1.0
+      }
+    ]
+  }
+}

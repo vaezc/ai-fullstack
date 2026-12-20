@@ -62,6 +62,33 @@ export type ChatCitation = {
   page_number?: number | null;
   block_type?: string | null;
   bbox?: number[] | null;
+  vector_score?: number | null;
+  lexical_score?: number | null;
+  vector_rank?: number | null;
+  lexical_rank?: number | null;
+  retrieval_mode?: string;
+};
+
+export type AgentToolStep = {
+  step: number;
+  tool_call_id: string;
+  tool_name: string;
+  status: "running" | "completed" | "error" | string;
+  summary: string;
+  duration_ms?: number;
+};
+
+export type ContextBudget = {
+  max_tokens: number;
+  used_tokens: number;
+  system_tokens: number;
+  memory_tokens: number;
+  rag_tokens: number;
+  history_tokens: number;
+  dropped_memory_count: number;
+  dropped_rag_count: number;
+  dropped_history_count: number;
+  utilization_pct: number;
 };
 
 export type KnowledgeDocument = {
@@ -86,6 +113,11 @@ export type RetrievedChunk = {
   page_number?: number | null;
   block_type?: string | null;
   bbox?: number[] | null;
+  vector_score?: number | null;
+  lexical_score?: number | null;
+  vector_rank?: number | null;
+  lexical_rank?: number | null;
+  retrieval_mode?: string;
 };
 
 export type UserMemory = {
@@ -162,6 +194,8 @@ export type BackendMessage = {
     citations?: ChatCitation[];
     interrupt?: AgentInterrupt;
     memories?: RecalledMemory[];
+    tool_steps?: AgentToolStep[];
+    context_budget?: ContextBudget;
   } | null;
   created_at: string;
 };
@@ -220,6 +254,8 @@ export type ChatMessage = {
   usage?: TokenUsage;
   citations?: ChatCitation[];
   memories?: RecalledMemory[];
+  toolSteps?: AgentToolStep[];
+  contextBudget?: ContextBudget;
   interrupt?: AgentInterrupt;
   streaming?: boolean;
   aborted?: boolean;
@@ -278,6 +314,9 @@ export const TRACE_STAGE_LABELS: Record<string, [string, string]> = {
   "document.listed": ["已拉取当前用户知识库文档列表", "routers/documents.py · list_documents"],
   "document.deleted": ["文档与全部向量切片已级联删除", "routers/documents.py · delete_document"],
   "rag.searched": ["pgvector 余弦相似度 Top-K 召回完成", "routers/documents.py · search_documents"],
+  "rag.hybrid_searched": ["Hybrid 混合检索（pgvector + BM25 RRF）召回完成", "routers/documents.py · search_documents"],
+  "context.budgeted": ["Context Engineering Token 预算裁剪完成", "services/context_budget.py · assemble_budgeted_context"],
+  "mcp.request": ["收到 MCP JSON-RPC 2.0 请求", "routers/mcp.py · mcp_http_endpoint"],
   "memory.listed": ["已拉取跨会话长期记忆", "routers/agent.py · list_memories"],
   "memory.created": ["长期记忆已向量化并写入 pgvector", "routers/agent.py · create_memory"],
   "memory.deleted": ["长期记忆已删除", "routers/agent.py · delete_memory"],

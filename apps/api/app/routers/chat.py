@@ -29,15 +29,20 @@ from app.schemas.chat import (
     MessageRead,
 )
 from app.services.agent import (
+    AGENT_TOOLS_SCHEMA,
     HITL_TOOLS_SCHEMA,
+    HITL_WRITE_TOOL_NAMES,
+    READ_ONLY_TOOL_NAMES,
     ToolProposal,
-    build_memory_context,
     build_tool_proposal_from_calls,
     detect_hitl_tool_proposal,
+    execute_read_only_tool,
     search_user_memories,
 )
+from app.services.context_budget import assemble_budgeted_context
 from app.services.llm import (
     LLMError,
+    LLMToolCall,
     LLMUsage,
     estimate_messages_tokens,
     estimate_tokens,
@@ -45,7 +50,7 @@ from app.services.llm import (
     stream_chat_completion,
 )
 from app.services.memory_writer import schedule_memory_consolidation
-from app.services.rag import RAGError, build_citation_preview, build_rag_context, search_user_chunks
+from app.services.rag import RAGError, build_citation_preview, search_user_chunks
 
 router = APIRouter(prefix="/conversations", tags=["chat"])
 
@@ -106,25 +111,33 @@ async def _persist_assistant_result(
     aborted: bool,
     usage: LLMUsage,
     citations: list[dict[str, Any]],
+    tool_steps: list[dict[str, Any]] | None = None,
+    context_budget: dict[str, Any] | None = None,
 ) -> uuid.UUID:
     """Phase-2 short DB transaction: persist assistant reply and token usage after SSE finishes."""
     async with async_session_factory() as persist_session:
+        metadata: dict[str, Any] = {
+            "model": model,
+            "provider": provider,
+            "rag_enabled": rag_enabled,
+            "aborted": aborted,
+            "citations": citations,
+            "usage": {
+                "prompt_tokens": usage.prompt_tokens,
+                "completion_tokens": usage.completion_tokens,
+                "total_tokens": usage.total_tokens,
+            },
+        }
+        if tool_steps:
+            metadata["tool_steps"] = tool_steps
+        if context_budget:
+            metadata["context_budget"] = context_budget
+
         assistant_message = Message(
             conversation_id=conversation_id,
             role="assistant",
             content=content,
-            metadata_json={
-                "model": model,
-                "provider": provider,
-                "rag_enabled": rag_enabled,
-                "aborted": aborted,
-                "citations": citations,
-                "usage": {
-                    "prompt_tokens": usage.prompt_tokens,
-                    "completion_tokens": usage.completion_tokens,
-                    "total_tokens": usage.total_tokens,
-                },
-            },
+            metadata_json=metadata,
         )
         persist_session.add(assistant_message)
         await persist_session.flush()
@@ -253,8 +266,8 @@ async def _assemble_prompt_context(
     query: str,
     rag_enabled: bool,
     settings: Settings,
-) -> tuple[list[dict[str, str]], list[dict[str, Any]], list[dict[str, Any]]]:
-    """Load recent history, cross-thread memories, and optional RAG chunks for the LLM prompt."""
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+    """Load recent history, cross-thread memories, and hybrid RAG chunks under a Token Budget."""
     history_stmt = (
         select(Message)
         .where(Message.conversation_id == conversation_id)
@@ -262,9 +275,10 @@ async def _assemble_prompt_context(
         .limit(settings.llm_context_messages)
     )
     recent_messages = list(reversed((await session.execute(history_stmt)).scalars().all()))
-
-    prompt_messages: list[dict[str, str]] = [
-        {"role": "system", "content": settings.llm_system_prompt}
+    history_dicts = [
+        {"role": item.role, "content": item.content}
+        for item in recent_messages
+        if item.role in {"user", "assistant"}
     ]
 
     recalled_memories = await search_user_memories(
@@ -274,27 +288,8 @@ async def _assemble_prompt_context(
         settings=settings,
         top_k=3,
     )
-    memories_payload = [
-        {
-            "id": str(item.id),
-            "category": item.category,
-            "content": item.content,
-            "score": item.score,
-        }
-        for item in recalled_memories
-    ]
-    if recalled_memories:
-        prompt_messages.append(
-            {
-                "role": "system",
-                "content": (
-                    "以下是该用户的跨会话长期记忆（偏好/背景），请在回答时自然遵循：\n"
-                    + build_memory_context(recalled_memories)
-                ),
-            }
-        )
 
-    citations: list[dict[str, Any]] = []
+    matched_chunks = []
     if rag_enabled:
         try:
             retrieved_chunks, _embedding_provider = await search_user_chunks(
@@ -304,38 +299,55 @@ async def _assemble_prompt_context(
                 settings=settings,
             )
             matched_chunks = [chunk for chunk in retrieved_chunks if chunk.score > 0.0]
-            if matched_chunks:
-                citations = [
-                    {
-                        "chunk_id": str(chunk.chunk_id),
-                        "document_id": str(chunk.document_id),
-                        "filename": chunk.filename,
-                        "chunk_index": chunk.chunk_index,
-                        "score": chunk.score,
-                        "preview": build_citation_preview(chunk),
-                        "page_number": chunk.page_number,
-                        "block_type": chunk.block_type,
-                        "bbox": chunk.bbox,
-                    }
-                    for chunk in matched_chunks
-                ]
-                prompt_messages.append(
-                    {
-                        "role": "system",
-                        "content": (
-                            "请优先基于以下知识库检索片段回答用户问题，并在回答中标注引用编号（如 [1]）：\n\n"
-                            + build_rag_context(matched_chunks)
-                        ),
-                    }
-                )
         except RAGError:
-            citations = []
+            matched_chunks = []
 
-    for item in recent_messages:
-        if item.role in {"user", "assistant"}:
-            prompt_messages.append({"role": item.role, "content": item.content})
+    prompt_messages, selected_chunks, selected_memories, budget_report = assemble_budgeted_context(
+        system_prompt=settings.llm_system_prompt,
+        memories=recalled_memories,
+        rag_chunks=matched_chunks,
+        history_messages=history_dicts,
+        max_context_tokens=settings.llm_max_context_tokens,
+    )
+    budget_dict = budget_report.to_dict()
+    record_step(
+        "context.budgeted",
+        statement=(
+            f"used={budget_report.used_tokens}/{budget_report.max_tokens} "
+            f"dropped_history={budget_report.dropped_history_count} "
+            f"dropped_rag={budget_report.dropped_rag_count}"
+        ),
+    )
 
-    return prompt_messages, citations, memories_payload
+    memories_payload = [
+        {
+            "id": str(item.id),
+            "category": item.category,
+            "content": item.content,
+            "score": item.score,
+        }
+        for item in selected_memories
+    ]
+    citations = [
+        {
+            "chunk_id": str(chunk.chunk_id),
+            "document_id": str(chunk.document_id),
+            "filename": chunk.filename,
+            "chunk_index": chunk.chunk_index,
+            "score": chunk.score,
+            "preview": build_citation_preview(chunk),
+            "page_number": chunk.page_number,
+            "block_type": chunk.block_type,
+            "bbox": chunk.bbox,
+            "vector_score": chunk.vector_score,
+            "lexical_score": chunk.lexical_score,
+            "vector_rank": chunk.vector_rank,
+            "lexical_rank": chunk.lexical_rank,
+            "retrieval_mode": chunk.retrieval_mode,
+        }
+        for chunk in selected_chunks
+    ]
+    return prompt_messages, citations, memories_payload, budget_dict
 
 
 async def _persist_hitl_interrupt(
@@ -402,21 +414,30 @@ async def _stream_and_persist_reply(
     effective_model: str,
     provider: str,
     rag_enabled: bool,
-    prompt_messages: list[dict[str, str]],
+    prompt_messages: list[dict[str, Any]],
     citations: list[dict[str, Any]],
     memories_payload: list[dict[str, Any]],
+    context_budget: dict[str, Any] | None,
     settings: Settings,
 ) -> AsyncIterator[str]:
-    """Stream LLM tokens over SSE with no open DB connection, then persist reply & usage."""
+    """Run bounded multi-step ReAct Agent loop over SSE with no open DB connection, then persist."""
     started = time.perf_counter()
     parts: list[str] = []
     chunk_count = 0
     final_model = effective_model
-    final_usage: LLMUsage | None = None
+    total_prompt_tokens = 0
+    total_completion_tokens = 0
+    has_observed_usage = False
     semantic_proposal: ToolProposal | None = None
     was_aborted = False
     stream_error: str | None = None
     persist_error: str | None = None
+
+    loop_messages: list[dict[str, Any]] = list(prompt_messages)
+    merged_citations: list[dict[str, Any]] = list(citations)
+    seen_citation_ids = {str(c.get("chunk_id")) for c in merged_citations}
+    tool_steps_log: list[dict[str, Any]] = []
+    max_steps = max(1, int(settings.agent_max_steps))
 
     yield _format_sse(
         "meta",
@@ -428,36 +449,135 @@ async def _stream_and_persist_reply(
             "model": effective_model,
             "provider": provider,
             "rag_enabled": rag_enabled,
-            "citations": citations,
+            "citations": merged_citations,
             "memories": memories_payload,
+            "context_budget": context_budget,
         },
     )
 
     try:
-        async for chunk in stream_chat_completion(
-            messages=prompt_messages,
-            model=effective_model,
-            settings=settings,
-            rag_enabled=rag_enabled,
-            citations=citations,
-            tools=HITL_TOOLS_SCHEMA,
-        ):
-            if await request.is_disconnected():
-                was_aborted = True
+        for step in range(1, max_steps + 1):
+            step_parts: list[str] = []
+            step_tool_calls: list[LLMToolCall] = []
+            step_usage: LLMUsage | None = None
+            active_tools = AGENT_TOOLS_SCHEMA if step < max_steps else HITL_TOOLS_SCHEMA
+
+            async for chunk in stream_chat_completion(
+                messages=loop_messages,
+                model=effective_model,
+                settings=settings,
+                rag_enabled=rag_enabled,
+                citations=merged_citations,
+                tools=active_tools,
+            ):
+                if await request.is_disconnected():
+                    was_aborted = True
+                    break
+
+                if chunk.model:
+                    final_model = chunk.model
+                if chunk.delta:
+                    parts.append(chunk.delta)
+                    step_parts.append(chunk.delta)
+                    chunk_count += 1
+                    yield _format_sse("delta", {"content": chunk.delta})
+                if chunk.usage is not None:
+                    step_usage = chunk.usage
+                if chunk.tool_calls:
+                    step_tool_calls.extend(chunk.tool_calls)
+
+            if step_usage is not None:
+                has_observed_usage = True
+                total_prompt_tokens += step_usage.prompt_tokens
+                total_completion_tokens += step_usage.completion_tokens
+
+            if was_aborted or not step_tool_calls:
                 break
 
-            if chunk.model:
-                final_model = chunk.model
-            if chunk.delta:
-                parts.append(chunk.delta)
-                chunk_count += 1
-                yield _format_sse("delta", {"content": chunk.delta})
-            if chunk.usage is not None:
-                final_usage = chunk.usage
-            if chunk.tool_calls and semantic_proposal is None:
-                semantic_proposal = build_tool_proposal_from_calls(
-                    [(call.name, call.arguments) for call in chunk.tool_calls]
+            read_calls = [c for c in step_tool_calls if c.name in READ_ONLY_TOOL_NAMES]
+            write_calls = [c for c in step_tool_calls if c.name in HITL_WRITE_TOOL_NAMES]
+
+            if read_calls and step < max_steps:
+                assistant_tc_payload = [
+                    {
+                        "id": call.id or f"call_{step}_{idx}",
+                        "type": "function",
+                        "function": {"name": call.name, "arguments": call.arguments},
+                    }
+                    for idx, call in enumerate(read_calls)
+                ]
+                loop_messages.append(
+                    {
+                        "role": "assistant",
+                        "content": "".join(step_parts) or None,
+                        "tool_calls": assistant_tc_payload,
+                    }
                 )
+
+                for idx, call in enumerate(read_calls):
+                    call_id = call.id or f"call_{step}_{idx}"
+                    yield _format_sse(
+                        "tool_step",
+                        {
+                            "step": step,
+                            "tool_call_id": call_id,
+                            "tool_name": call.name,
+                            "status": "running",
+                            "summary": "正在调用只读工具…",
+                            "request_id": request_id,
+                        },
+                    )
+                    outcome = await execute_read_only_tool(
+                        tool_name=call.name,
+                        raw_arguments=call.arguments,
+                        user_id=user_id,
+                        settings=settings,
+                    )
+                    if outcome.citations:
+                        for cite in outcome.citations:
+                            cid = str(cite.get("chunk_id"))
+                            if cid not in seen_citation_ids:
+                                seen_citation_ids.add(cid)
+                                merged_citations.append(cite)
+
+                    completed_step = {
+                        "step": step,
+                        "tool_call_id": call_id,
+                        "tool_name": call.name,
+                        "status": outcome.status,
+                        "duration_ms": outcome.duration_ms,
+                        "summary": outcome.summary,
+                    }
+                    tool_steps_log.append(completed_step)
+                    yield _format_sse(
+                        "tool_step",
+                        {
+                            **completed_step,
+                            "citations": outcome.citations or None,
+                            "request_id": request_id,
+                        },
+                    )
+                    loop_messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": call_id,
+                            "name": call.name,
+                            "content": outcome.output_json,
+                        }
+                    )
+
+                if write_calls:
+                    semantic_proposal = build_tool_proposal_from_calls(
+                        [(call.name, call.arguments) for call in write_calls]
+                    )
+                    break
+                continue
+
+            if write_calls:
+                semantic_proposal = build_tool_proposal_from_calls(
+                    [(call.name, call.arguments) for call in write_calls]
+                )
+            break
     except asyncio.CancelledError:
         was_aborted = True
         raise
@@ -467,9 +587,18 @@ async def _stream_and_persist_reply(
     finally:
         full_content = "".join(parts).strip()
         assistant_message_id: uuid.UUID | None = None
+        final_usage: LLMUsage | None = (
+            LLMUsage(
+                prompt_tokens=total_prompt_tokens,
+                completion_tokens=total_completion_tokens,
+                total_tokens=total_prompt_tokens + total_completion_tokens,
+            )
+            if has_observed_usage
+            else None
+        )
         if full_content and semantic_proposal is None:
             if final_usage is None:
-                prompt_tokens = estimate_messages_tokens(prompt_messages)
+                prompt_tokens = estimate_messages_tokens(loop_messages)
                 completion_tokens = estimate_tokens(full_content)
                 final_usage = LLMUsage(
                     prompt_tokens=prompt_tokens,
@@ -488,7 +617,9 @@ async def _stream_and_persist_reply(
                         rag_enabled=rag_enabled,
                         aborted=was_aborted,
                         usage=final_usage,
-                        citations=citations,
+                        citations=merged_citations,
+                        tool_steps=tool_steps_log or None,
+                        context_budget=context_budget,
                     )
                 )
             except Exception:
@@ -549,6 +680,7 @@ async def _stream_and_persist_reply(
                 "interrupted": True,
                 "usage": usage_payload,
                 "chunk_count": chunk_count,
+                "tool_steps": tool_steps_log or None,
                 "duration_ms": round((time.perf_counter() - started) * 1000, 1),
                 "request_id": request_id,
             },
@@ -584,6 +716,8 @@ async def _stream_and_persist_reply(
                 "provider": provider,
                 "usage": usage_payload,
                 "chunk_count": chunk_count,
+                "tool_steps": tool_steps_log or None,
+                "citations": merged_citations,
                 "duration_ms": round((time.perf_counter() - started) * 1000, 1),
                 "request_id": request_id,
             },
@@ -789,7 +923,7 @@ async def stream_message(
             request_id=request_id,
         )
 
-    prompt_messages, citations, memories_payload = await _assemble_prompt_context(
+    prompt_messages, citations, memories_payload, context_budget = await _assemble_prompt_context(
         session=session,
         user_id=current_user.id,
         conversation_id=conversation.id,
@@ -816,6 +950,7 @@ async def stream_message(
             prompt_messages=prompt_messages,
             citations=citations,
             memories_payload=memories_payload,
+            context_budget=context_budget,
             settings=settings,
         )
     )

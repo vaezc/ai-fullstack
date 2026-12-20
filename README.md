@@ -13,9 +13,10 @@
 | 能力 | 实现说明 |
 | --- | --- |
 | SSE 流式对话与两段式落盘 | `text/event-stream` 流式输出，支持停止生成；流前短事务写入用户消息并释放连接，流中异步推字，流结束/中断后独立短事务写入助手回复与真实 `token_usage_logs` 记录 |
-| 多模态文档 RAG | 支持 PDF / PNG / JPEG / MD / TXT（PDF ≤ 30 页，单文件 ≤ 20 MiB）；独立 PaddleOCR 解析服务 + 持久化异步 Document Worker；回答展示页码引用并可查看/跳转原文件，失败可重试 |
-| 跨会话长期记忆 | 基于 `pgvector` 存储 768 维用户长期记忆，跨会话自动召回；后台整合（ADD/UPDATE/DELETE/NOOP 裁决）与可复现的 Eval 套件（`apps/api/evals/`） |
-| HITL 断点审批与并发锁 | 敏感写入（如「记住：…」「保存到知识库：…」）触发 `event: interrupt` 挂起并释放连接；前端内联审批卡片，`POST /agent/runs/{id}/resume` 带数据库并发锁防止重复执行 |
+| 多模态 Hybrid RAG | 支持 PDF / PNG / JPEG / MD / TXT（PDF ≤ 30 页，单文件 ≤ 20 MiB）；独立 PaddleOCR 解析服务 + 持久化异步 Document Worker；**PG 原生混合检索（`pgvector` HNSW 语义 + BM25 词法 RRF 融合 + 可插拔 Rerank）** 与 RAG Eval 基准（`apps/api/evals/run_rag_eval.py`）；回答展示页码引用并可跳转原文件 |
+| ReAct 多步 Agent Runtime & HITL | 读写权限分级：**只读工具**（`search_knowledge_base` / `list_my_tickets` / `list_my_memories`）在受限 `max_steps` 护栏内自动闭环并推送 `event: tool_step` 轨迹；**敏感写操作**（长期记忆 / 知识库 / 服务工单）触发 `event: interrupt` 挂起并释放连接，`POST /agent/runs/{id}/resume` 带 `SELECT ... FOR UPDATE` 行锁防并发重入 |
+| Context Engineering & 长期记忆 | 基于 Token 预算的优先级上下文裁剪器（`services/context_budget.py`），按 System → 记忆 → RAG → 历史动态控量；`pgvector` 768 维跨会话记忆 + 后台整合（ADD/UPDATE/DELETE/NOOP 裁决）与黄金集 Eval（`apps/api/evals/`） |
+| 标准 MCP Server | 实现 JSON-RPC 2.0 MCP 协议（`2025-03-26`），支持 **Streamable HTTP (`POST /mcp`)** 与 **Stdio CLI (`python -m app.mcp_server`)**，将知识库检索、工单查询、长期记忆及 HITL 提单暴露给 Claude Code / Cursor 等外部客户端 |
 | 鉴权与原子限流 | JWT（`Authorization: Bearer` 优先）+ `HttpOnly` Cookie（`SameSite=Lax`）；Argon2 密码哈希；Redis Lua 原子固定窗口限流（超限 `429` + `Retry-After`，Redis 异常 fail-open 降级） |
 | Developer Mode 观测抽屉 | 侧边栏开关切换；展示 `/health/ready` 探活、`request_id`、SQL 模板与事务提交时间线、Token 用量，以及 `pgvector` 召回调试工作台 |
 
@@ -133,6 +134,12 @@ JWT_SECRET="$(openssl rand -hex 32)" docker compose -f docker-compose.prod.yml u
 ```bash
 # 后端单元/集成测试
 cd apps/api && .venv/bin/pytest -q
+
+# RAG Hybrid (RRF) 对比基准评测
+cd apps/api && .venv/bin/python -m evals.run_rag_eval --save-report evals/rag_baseline.json
+
+# 标准 MCP Server（本地 Stdio 模式，供 Claude Code / Cursor 挂载）
+cd apps/api && .venv/bin/python -m app.mcp_server --user-email demo@example.com
 
 # 文档解析服务测试
 apps/parser/.venv/bin/pytest apps/parser/test_server.py -q

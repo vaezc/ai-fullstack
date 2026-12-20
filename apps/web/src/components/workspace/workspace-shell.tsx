@@ -18,11 +18,13 @@ import {
   API_BASE,
   isDevModeAllowed,
   type AgentInterrupt,
+  type AgentToolStep,
   type ApiResult,
   type BackendConversation,
   type BackendMessage,
   type ChatCitation,
   type ChatMessage,
+  type ContextBudget,
   type Conversation,
   type HealthSnapshot,
   type KnowledgeDocument,
@@ -82,6 +84,8 @@ function mapBackendMessage(item: BackendMessage): ChatMessage {
     usage: meta?.usage,
     citations: meta?.citations,
     memories: meta?.memories,
+    toolSteps: meta?.tool_steps,
+    contextBudget: meta?.context_budget,
     interrupt: meta?.interrupt,
     aborted: meta?.aborted,
   };
@@ -736,6 +740,10 @@ export function WorkspaceShell() {
             const nextMemories = Array.isArray(data.memories)
               ? (data.memories as RecalledMemory[])
               : undefined;
+            const nextBudget =
+              data.context_budget && typeof data.context_budget === "object"
+                ? (data.context_budget as ContextBudget)
+                : undefined;
             updateAssistantMessage(
               (msg) => ({
                 ...msg,
@@ -743,9 +751,50 @@ export function WorkspaceShell() {
                 model: streamModel,
                 citations: nextCitations ?? msg.citations,
                 memories: nextMemories ?? msg.memories,
+                contextBudget: nextBudget ?? msg.contextBudget,
               }),
               nextTitle
             );
+          } else if (event === "tool_step") {
+            const stepItem: AgentToolStep = {
+              step: typeof data.step === "number" ? data.step : 1,
+              tool_call_id: String(data.tool_call_id ?? ""),
+              tool_name: String(data.tool_name ?? ""),
+              status: String(data.status ?? "running"),
+              summary: String(data.summary ?? ""),
+              duration_ms:
+                typeof data.duration_ms === "number" ? data.duration_ms : undefined,
+            };
+            const addedCitations = Array.isArray(data.citations)
+              ? (data.citations as ChatCitation[])
+              : undefined;
+            updateAssistantMessage((msg) => {
+              const existing = msg.toolSteps ?? [];
+              const idx = existing.findIndex(
+                (item) => item.tool_call_id === stepItem.tool_call_id
+              );
+              const nextSteps =
+                idx >= 0
+                  ? existing.map((item, i) => (i === idx ? stepItem : item))
+                  : [...existing, stepItem];
+              let nextCitations = msg.citations;
+              if (addedCitations && addedCitations.length > 0) {
+                const merged = [...(msg.citations ?? [])];
+                const seen = new Set(merged.map((c) => c.chunk_id));
+                for (const c of addedCitations) {
+                  if (!seen.has(c.chunk_id)) {
+                    seen.add(c.chunk_id);
+                    merged.push(c);
+                  }
+                }
+                nextCitations = merged;
+              }
+              return {
+                ...msg,
+                toolSteps: nextSteps,
+                citations: nextCitations,
+              };
+            });
           } else if (event === "interrupt") {
             const interruptInfo: AgentInterrupt = {
               run_id: String(data.run_id ?? ""),

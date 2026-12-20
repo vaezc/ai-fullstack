@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -55,6 +56,7 @@ class DocumentDeleteResponse(BaseModel):
 class DocumentSearchRequest(BaseModel):
     query: str = Field(min_length=1, max_length=2000)
     top_k: int = Field(default=3, ge=1, le=10)
+    mode: Literal["hybrid", "vector", "lexical"] | None = None
 
 
 class RetrievedChunkRead(BaseModel):
@@ -67,11 +69,17 @@ class RetrievedChunkRead(BaseModel):
     page_number: int | None = None
     block_type: str | None = None
     bbox: list[float] | None = None
+    vector_score: float | None = None
+    lexical_score: float | None = None
+    vector_rank: int | None = None
+    lexical_rank: int | None = None
+    retrieval_mode: str = "hybrid"
 
 
 class DocumentSearchResponse(BaseModel):
     query: str
     embedding_provider: str
+    retrieval_mode: str = "hybrid"
     results: list[RetrievedChunkRead]
     request_id: str | None = None
     trace: list[TraceStep] | None = None

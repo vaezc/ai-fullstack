@@ -23,6 +23,7 @@ class LLMUsage:
 class LLMToolCall:
     name: str
     arguments: str
+    id: str = ""
 
 
 @dataclass(slots=True)
@@ -51,18 +52,29 @@ def estimate_tokens(text: str) -> int:
     return max(1, (len(normalized) + 3) // 4)
 
 
-def estimate_messages_tokens(messages: list[dict[str, str]]) -> int:
-    return sum(estimate_tokens(item.get("content", "")) + 4 for item in messages)
+def estimate_messages_tokens(messages: list[dict[str, Any]]) -> int:
+    total = 0
+    for item in messages:
+        content = item.get("content")
+        if isinstance(content, str):
+            total += estimate_tokens(content) + 4
+        elif item.get("tool_calls"):
+            total += estimate_tokens(json.dumps(item["tool_calls"], ensure_ascii=False)) + 4
+        else:
+            total += 4
+    return total
 
 
 async def _stream_mock_completion(
-    messages: list[dict[str, str]],
+    messages: list[dict[str, Any]],
     model: str,
     rag_enabled: bool,
     citations: list[dict] | None = None,
 ) -> AsyncIterator[LLMStreamChunk]:
     """Emit deterministic simulated SSE chunks when no LLM_API_KEY is configured."""
-    user_messages = [item["content"] for item in messages if item.get("role") == "user"]
+    user_messages = [
+        str(item.get("content") or "") for item in messages if item.get("role") == "user"
+    ]
     latest_prompt = user_messages[-1] if user_messages else ""
     history_turns = len(user_messages)
 
@@ -104,7 +116,7 @@ async def _stream_mock_completion(
 
 
 async def _stream_openai_compatible(
-    messages: list[dict[str, str]],
+    messages: list[dict[str, Any]],
     model: str,
     settings: Settings,
     tools: list[dict[str, Any]] | None = None,
@@ -209,7 +221,11 @@ async def _stream_openai_compatible(
                             if not isinstance(tc, dict):
                                 continue
                             idx = int(tc.get("index", 0))
-                            buf = tool_call_buffers.setdefault(idx, {"name": "", "arguments": ""})
+                            buf = tool_call_buffers.setdefault(
+                                idx, {"id": "", "name": "", "arguments": ""}
+                            )
+                            if isinstance(tc.get("id"), str) and tc["id"]:
+                                buf["id"] = tc["id"]
                             fn = tc.get("function")
                             if isinstance(fn, dict):
                                 if isinstance(fn.get("name"), str):
@@ -227,8 +243,12 @@ async def _stream_openai_compatible(
             await client.aclose()
 
     assembled_tool_calls = [
-        LLMToolCall(name=buf["name"].strip(), arguments=buf["arguments"])
-        for _, buf in sorted(tool_call_buffers.items())
+        LLMToolCall(
+            id=buf["id"] or f"call_{idx}",
+            name=buf["name"].strip(),
+            arguments=buf["arguments"],
+        )
+        for idx, buf in sorted(tool_call_buffers.items())
         if buf["name"].strip()
     ]
 
@@ -251,7 +271,7 @@ async def _stream_openai_compatible(
 
 async def stream_chat_completion(
     *,
-    messages: list[dict[str, str]],
+    messages: list[dict[str, Any]],
     model: str,
     settings: Settings,
     rag_enabled: bool = False,
