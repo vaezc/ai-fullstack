@@ -9,7 +9,12 @@ from starlette.requests import Request
 from app.core.config import Settings
 from app.routers import chat as chat_router
 from app.services.agent import RetrievedMemory, ToolExecutionResult
-from app.services.context_budget import assemble_budgeted_context
+from app.services.context_budget import (
+    COMPACTION_METADATA_TYPE,
+    assemble_budgeted_context,
+    build_cache_warm_compaction_messages,
+    extract_active_compaction_window,
+)
 from app.services.llm import LLMStreamChunk, LLMToolCall, LLMUsage
 from app.services.mcp_protocol import MCP_PROTOCOL_VERSION, handle_mcp_jsonrpc
 from app.services.rag import (
@@ -177,6 +182,119 @@ def test_context_budget_trims_oldest_history_and_excess_rag() -> None:
     assert report.dropped_rag_count >= 1
     assert len(selected_chunks) >= 1
     assert len(selected_memories) >= 1
+    assert report.needs_compaction is True
+
+
+def test_context_budget_preserves_static_prefix_for_kv_cache() -> None:
+    """Dynamic RAG/memories must sit AFTER stable history so provider Prefix Cache hits."""
+    base_system = "You are an enterprise IT/HR assistant."
+    stable_history = [
+        {"role": "user", "content": "一线城市住宿标准是多少？"},
+        {"role": "assistant", "content": "一线城市住宿上限 650 元/晚。"},
+        {"role": "user", "content": "餐补呢？"},
+        {"role": "assistant", "content": "餐补 120 元/天。"},
+    ]
+
+    turn_a_msgs, _, _, report_a = assemble_budgeted_context(
+        system_prompt=base_system,
+        memories=[
+            RetrievedMemory(id=uuid.uuid4(), category="preference", content="常去上海出差", score=0.9)
+        ],
+        rag_chunks=[
+            RetrievedChunk(
+                chunk_id=uuid.uuid4(),
+                document_id=uuid.uuid4(),
+                filename="hr.md",
+                chunk_index=0,
+                content="出差住宿报销需附发票。",
+                score=0.92,
+            )
+        ],
+        history_messages=[*stable_history, {"role": "user", "content": "帮我算 3 天费用"}],
+        max_context_tokens=4000,
+    )
+
+    # Next turn has completely different recalled RAG & memory, but same prefix [0..4].
+    turn_b_msgs, _, _, report_b = assemble_budgeted_context(
+        system_prompt=base_system,
+        memories=[
+            RetrievedMemory(id=uuid.uuid4(), category="fact", content="所属部门：研发部", score=0.88)
+        ],
+        rag_chunks=[
+            RetrievedChunk(
+                chunk_id=uuid.uuid4(),
+                document_id=uuid.uuid4(),
+                filename="it.md",
+                chunk_index=1,
+                content="VPN 开通时效 4 小时。",
+                score=0.95,
+            )
+        ],
+        history_messages=[*stable_history, {"role": "user", "content": "顺便帮我查 VPN 开通"}],
+        max_context_tokens=4000,
+    )
+
+    # [0] static system + [1..4] stable history must be byte-for-byte identical across turns.
+    assert turn_a_msgs[:5] == turn_b_msgs[:5]
+    # Dynamic context sits right before the latest user message, never before history.
+    assert turn_a_msgs[5]["role"] == "system"
+    assert "出差住宿报销" in turn_a_msgs[5]["content"]
+    assert turn_a_msgs[-1] == {"role": "user", "content": "帮我算 3 天费用"}
+    assert report_a.prefix_cache_eligible_pct > 0.0
+    assert report_b.static_prefix_tokens == report_a.static_prefix_tokens
+
+
+def test_cache_warm_compaction_appends_tail_only_and_extracts_active_window() -> None:
+    """Cache-warm compaction must keep warm turn prefix intact and anchor future windows."""
+    prompt_messages = [
+        {"role": "system", "content": "Base system prompt."},
+        {"role": "user", "content": "问题 1"},
+        {"role": "assistant", "content": "回答 1"},
+        {"role": "user", "content": "问题 2"},
+    ]
+    compaction_msgs = build_cache_warm_compaction_messages(
+        prompt_messages=prompt_messages,
+        assistant_reply="回答 2",
+    )
+
+    # Exact prefix preserved for KV Cache hit; only assistant reply + tail prompt appended.
+    assert compaction_msgs[: len(prompt_messages)] == prompt_messages
+    assert compaction_msgs[-2] == {"role": "assistant", "content": "回答 2"}
+    assert compaction_msgs[-1]["role"] == "user"
+    assert "摘要" in compaction_msgs[-1]["content"]
+
+    class _FakeMsg:
+        def __init__(self, role: str, content: str, metadata_json: dict | None = None) -> None:
+            self.role = role
+            self.content = content
+            self.metadata_json = metadata_json
+
+    db_history = [
+        _FakeMsg("user", "很早的问题"),
+        _FakeMsg("assistant", "很早的回答"),
+        _FakeMsg(
+            "system",
+            "员工确认常驻上海，已咨询一线城市 650 元/晚住宿标准。",
+            {"type": COMPACTION_METADATA_TYPE},
+        ),
+        _FakeMsg("user", "继续帮我提一个出差特批工单"),
+    ]
+    summary, active_turns = extract_active_compaction_window(db_history)
+    assert summary == "员工确认常驻上海，已咨询一线城市 650 元/晚住宿标准。"
+    assert active_turns == [{"role": "user", "content": "继续帮我提一个出差特批工单"}]
+
+    assembled, _, _, report = assemble_budgeted_context(
+        system_prompt="Base system prompt.",
+        memories=[],
+        rag_chunks=[],
+        history_messages=active_turns,
+        max_context_tokens=2000,
+        conversation_summary=summary,
+    )
+    assert report.has_summary is True
+    assert assembled[0] == {"role": "system", "content": "Base system prompt."}
+    assert "历史对话压缩摘要" in assembled[1]["content"]
+    assert assembled[-1] == {"role": "user", "content": "继续帮我提一个出差特批工单"}
 
 
 @pytest.mark.asyncio

@@ -39,7 +39,12 @@ from app.services.agent import (
     execute_read_only_tool,
     search_user_memories,
 )
-from app.services.context_budget import assemble_budgeted_context
+from app.services.context_budget import (
+    assemble_budgeted_context,
+    extract_active_compaction_window,
+    is_compaction_anchor_message,
+    schedule_context_compaction,
+)
 from app.services.llm import (
     LLMError,
     LLMToolCall,
@@ -279,11 +284,7 @@ async def _assemble_prompt_context(
         .limit(settings.llm_context_messages)
     )
     recent_messages = list(reversed((await session.execute(history_stmt)).scalars().all()))
-    history_dicts = [
-        {"role": item.role, "content": item.content}
-        for item in recent_messages
-        if item.role in {"user", "assistant"}
-    ]
+    conversation_summary, history_dicts = extract_active_compaction_window(recent_messages)
 
     recalled_memories = await search_user_memories(
         session=session,
@@ -313,12 +314,15 @@ async def _assemble_prompt_context(
         rag_chunks=matched_chunks,
         history_messages=history_dicts,
         max_context_tokens=settings.llm_max_context_tokens,
+        conversation_summary=conversation_summary,
     )
     budget_dict = budget_report.to_dict()
     record_step(
         "context.budgeted",
         statement=(
             f"used={budget_report.used_tokens}/{budget_report.max_tokens} "
+            f"prefix_cache_pct={budget_report.prefix_cache_eligible_pct}% "
+            f"needs_compaction={budget_report.needs_compaction} "
             f"dropped_history={budget_report.dropped_history_count} "
             f"dropped_rag={budget_report.dropped_rag_count}"
         ),
@@ -734,6 +738,15 @@ async def _stream_and_persist_reply(
                 model=final_model,
                 settings=settings,
             )
+            if context_budget and context_budget.get("needs_compaction"):
+                schedule_context_compaction(
+                    conversation_id=conversation_id,
+                    compacted_up_to_message_id=assistant_message_id,
+                    prompt_messages=prompt_messages,
+                    assistant_reply=full_content,
+                    model=final_model,
+                    settings=settings,
+                )
         usage_payload = (
             {
                 "prompt_tokens": final_usage.prompt_tokens,
@@ -880,7 +893,12 @@ async def list_messages(
         .where(Message.conversation_id == conversation.id)
         .order_by(Message.created_at.asc(), Message.id.asc())
     )
-    messages = (await session.execute(msg_stmt)).scalars().all()
+    raw_messages = (await session.execute(msg_stmt)).scalars().all()
+    messages = [
+        item
+        for item in raw_messages
+        if not is_compaction_anchor_message(item.role, item.metadata_json)
+    ]
     record_step("messages.listed")
     return {
         "conversation": ConversationRead(
