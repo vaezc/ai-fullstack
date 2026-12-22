@@ -120,6 +120,14 @@ export function WorkspaceShell() {
   const [tickets, setTickets] = useState<ServiceTicket[]>([]);
   const [ticketsLoading, setTicketsLoading] = useState(false);
   const [ticketScope, setTicketScope] = useState<TicketScope>("mine");
+  const [ticketPage, setTicketPage] = useState(1);
+  const [ticketPageSize, setTicketPageSize] = useState(10);
+  const [ticketTotal, setTicketTotal] = useState(0);
+  const [ticketTotalPages, setTicketTotalPages] = useState(1);
+  const [ticketStatusFilter, setTicketStatusFilter] = useState<string>("all");
+  const [ticketCategoryFilter, setTicketCategoryFilter] = useState<string>("all");
+  const [ticketSearchQuery, setTicketSearchQuery] = useState<string>("");
+  const [ticketStatusCounts, setTicketStatusCounts] = useState<Record<string, number> | null>(null);
   const [pendingApprovalCount, setPendingApprovalCount] = useState(0);
   const [resumingRunId, setResumingRunId] = useState<string | null>(null);
   const [registerOpen, setRegisterOpen] = useState(false);
@@ -329,31 +337,71 @@ export function WorkspaceShell() {
     }
   }, []);
 
-  const loadTickets = useCallback(async (scope: TicketScope = "mine") => {
-    setTicketsLoading(true);
-    try {
-      const url =
-        scope === "mine"
-          ? `${API_BASE}/tickets`
-          : `${API_BASE}/tickets?scope=${encodeURIComponent(scope)}`;
-      const response = await fetch(url, {
-        credentials: "include",
-        cache: "no-store",
-      });
-      if (!response.ok) return;
-      const result: ApiResult = sanitizeApiResult(await response.json());
-      if (Array.isArray(result.tickets)) {
-        setTickets(result.tickets);
+  const loadTickets = useCallback(
+    async (options?: {
+      scope?: TicketScope;
+      page?: number;
+      pageSize?: number;
+      status?: string;
+      category?: string;
+      q?: string;
+    }) => {
+      const nextScope = options?.scope ?? "mine";
+      const nextPage = options?.page ?? 1;
+      const nextPageSize = options?.pageSize ?? 10;
+      const nextStatus = options?.status ?? "all";
+      const nextCategory = options?.category ?? "all";
+      const nextQ = (options?.q ?? "").trim();
+
+      setTicketsLoading(true);
+      try {
+        const params = new URLSearchParams();
+        if (nextScope !== "mine") params.set("scope", nextScope);
+        params.set("page", String(nextPage));
+        params.set("page_size", String(nextPageSize));
+        if (nextStatus !== "all") params.set("status", nextStatus);
+        if (nextCategory !== "all") params.set("category", nextCategory);
+        if (nextQ) params.set("q", nextQ);
+
+        const query = params.toString();
+        const url = query
+          ? `${API_BASE}/tickets?${query}`
+          : `${API_BASE}/tickets`;
+        const response = await fetch(url, {
+          credentials: "include",
+          cache: "no-store",
+        });
+        if (!response.ok) return;
+        const result: ApiResult = sanitizeApiResult(await response.json());
+        if (Array.isArray(result.tickets)) {
+          setTickets(result.tickets);
+          setTicketPage(typeof result.page === "number" ? result.page : nextPage);
+          setTicketPageSize(
+            typeof result.page_size === "number" ? result.page_size : nextPageSize
+          );
+          setTicketTotal(
+            typeof result.total === "number" ? result.total : result.tickets.length
+          );
+          setTicketTotalPages(
+            typeof result.total_pages === "number" ? result.total_pages : 1
+          );
+        }
+        if (result.status_counts && typeof result.status_counts === "object") {
+          setTicketStatusCounts(result.status_counts);
+        } else {
+          setTicketStatusCounts(null);
+        }
+        if (typeof result.pending_approval_count === "number") {
+          setPendingApprovalCount(result.pending_approval_count);
+        }
+      } catch {
+        // Ignore offline/initial probe errors.
+      } finally {
+        setTicketsLoading(false);
       }
-      if (typeof result.pending_approval_count === "number") {
-        setPendingApprovalCount(result.pending_approval_count);
-      }
-    } catch {
-      // Ignore offline/initial probe errors.
-    } finally {
-      setTicketsLoading(false);
-    }
-  }, []);
+    },
+    []
+  );
 
   useEffect(() => {
     if (devModeAllowed) {
@@ -411,7 +459,11 @@ export function WorkspaceShell() {
               ? "all"
               : "mine";
           setTicketScope(initialScope);
-          void loadTickets(initialScope);
+          setTicketPage(1);
+          setTicketStatusFilter("all");
+          setTicketCategoryFilter("all");
+          setTicketSearchQuery("");
+          void loadTickets({ scope: initialScope, page: 1, pageSize: 10 });
         }
       } catch {
         // Ignore offline/initial unauthenticated probe errors.
@@ -1009,7 +1061,11 @@ export function WorkspaceShell() {
     const initialScope: TicketScope =
       user.role === "approver" || user.role === "admin" ? "all" : "mine";
     setTicketScope(initialScope);
-    void loadTickets(initialScope);
+    setTicketPage(1);
+    setTicketStatusFilter("all");
+    setTicketCategoryFilter("all");
+    setTicketSearchQuery("");
+    void loadTickets({ scope: initialScope, page: 1, pageSize: 10 });
   }
 
   async function handleSeedSamples(): Promise<{
@@ -1063,16 +1119,52 @@ export function WorkspaceShell() {
       if (!response.ok || !result.ticket) {
         return formatApiError(result, "提交工单失败，请稍后重试。");
       }
-      setTickets((prev) => [result.ticket!, ...prev]);
+      setTicketPage(1);
+      setTicketStatusFilter("all");
+      await loadTickets({
+        scope: ticketScope,
+        page: 1,
+        pageSize: ticketPageSize,
+        status: "all",
+        category: ticketCategoryFilter,
+        q: ticketSearchQuery,
+      });
       return null;
     } catch {
       return "无法连接服务器提交工单，请稍后重试。";
     }
   }
 
-  async function handleChangeTicketScope(nextScope: TicketScope) {
+  async function handleQueryTickets(patch: {
+    scope?: TicketScope;
+    page?: number;
+    pageSize?: number;
+    status?: string;
+    category?: string;
+    q?: string;
+  }) {
+    const nextScope = patch.scope ?? ticketScope;
+    const nextPage = patch.page ?? ticketPage;
+    const nextPageSize = patch.pageSize ?? ticketPageSize;
+    const nextStatus = patch.status ?? ticketStatusFilter;
+    const nextCategory = patch.category ?? ticketCategoryFilter;
+    const nextQ = patch.q ?? ticketSearchQuery;
+
     setTicketScope(nextScope);
-    await loadTickets(nextScope);
+    setTicketPage(nextPage);
+    setTicketPageSize(nextPageSize);
+    setTicketStatusFilter(nextStatus);
+    setTicketCategoryFilter(nextCategory);
+    setTicketSearchQuery(nextQ);
+
+    await loadTickets({
+      scope: nextScope,
+      page: nextPage,
+      pageSize: nextPageSize,
+      status: nextStatus,
+      category: nextCategory,
+      q: nextQ,
+    });
   }
 
   async function handleReviewTicket(
@@ -1094,13 +1186,14 @@ export function WorkspaceShell() {
       if (!response.ok || !result.ticket) {
         return formatApiError(result, "工单审批失败，请稍后重试。");
       }
-      setTickets((prev) => {
-        if (ticketScope === "pending_approval") {
-          return prev.filter((item) => item.id !== ticketId);
-        }
-        return prev.map((item) => (item.id === ticketId ? result.ticket! : item));
+      await loadTickets({
+        scope: ticketScope,
+        page: ticketPage,
+        pageSize: ticketPageSize,
+        status: ticketStatusFilter,
+        category: ticketCategoryFilter,
+        q: ticketSearchQuery,
       });
-      setPendingApprovalCount((prev) => Math.max(0, prev - 1));
       return null;
     } catch {
       return "无法连接服务器执行审批，请稍后重试。";
@@ -1123,9 +1216,14 @@ export function WorkspaceShell() {
       if (!response.ok || !result.ticket) {
         return formatApiError(result, "更新工单状态失败，请稍后重试。");
       }
-      setTickets((prev) =>
-        prev.map((item) => (item.id === ticketId ? result.ticket! : item))
-      );
+      await loadTickets({
+        scope: ticketScope,
+        page: ticketPage,
+        pageSize: ticketPageSize,
+        status: ticketStatusFilter,
+        category: ticketCategoryFilter,
+        q: ticketSearchQuery,
+      });
       return null;
     } catch {
       return "无法连接服务器更新工单状态，请稍后重试。";
@@ -1287,7 +1385,16 @@ export function WorkspaceShell() {
         setDocuments((prev) => [result.created_document!, ...prev]);
       }
       if (result.created_ticket) {
-        setTickets((prev) => [result.created_ticket!, ...prev]);
+        setTicketPage(1);
+        setTicketStatusFilter("all");
+        void loadTickets({
+          scope: ticketScope,
+          page: 1,
+          pageSize: ticketPageSize,
+          status: "all",
+          category: ticketCategoryFilter,
+          q: ticketSearchQuery,
+        });
       }
     } catch {
       const targetConv = conversations.find((conv) =>
@@ -1528,6 +1635,14 @@ export function WorkspaceShell() {
       setMemories([]);
       setTickets([]);
       setTicketScope("mine");
+      setTicketPage(1);
+      setTicketPageSize(10);
+      setTicketTotal(0);
+      setTicketTotalPages(1);
+      setTicketStatusFilter("all");
+      setTicketCategoryFilter("all");
+      setTicketSearchQuery("");
+      setTicketStatusCounts(null);
       setPendingApprovalCount(0);
     }
   }
@@ -1654,13 +1769,30 @@ export function WorkspaceShell() {
               authChecking={authChecking}
               tickets={tickets}
               scope={ticketScope}
+              page={ticketPage}
+              pageSize={ticketPageSize}
+              total={ticketTotal}
+              totalPages={ticketTotalPages}
+              statusFilter={ticketStatusFilter}
+              categoryFilter={ticketCategoryFilter}
+              searchQuery={ticketSearchQuery}
+              statusCounts={ticketStatusCounts}
               pendingApprovalCount={pendingApprovalCount}
               loading={ticketsLoading}
               onBackToChat={() => setActiveView("chat")}
               onOpenLogin={() => setLoginOpen(true)}
               onOpenRegister={() => setRegisterOpen(true)}
-              onScopeChange={(nextScope) => void handleChangeTicketScope(nextScope)}
-              onRefreshTickets={() => void loadTickets(ticketScope)}
+              onQueryChange={(patch) => void handleQueryTickets(patch)}
+              onRefreshTickets={() =>
+                void loadTickets({
+                  scope: ticketScope,
+                  page: ticketPage,
+                  pageSize: ticketPageSize,
+                  status: ticketStatusFilter,
+                  category: ticketCategoryFilter,
+                  q: ticketSearchQuery,
+                })
+              }
               onCreateTicket={handleCreateTicket}
               onReviewTicket={handleReviewTicket}
               onUpdateTicketStatus={handleUpdateTicketStatus}

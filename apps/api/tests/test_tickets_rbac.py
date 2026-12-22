@@ -211,3 +211,36 @@ async def test_employee_cannot_self_process_but_can_cancel_own_ticket():
     )
     assert cancelled["ticket"].status == "cancelled"
     assert cancelled["ticket"].timeline[-1].action == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_list_tickets_returns_pagination_and_status_counts():
+    employee = _make_user("employee", "张三")
+    page_items = [_make_ticket(employee, status="pending_approval") for _ in range(10)]
+
+    fake_session = AsyncMock()
+    # 1. status_counts group query -> 2. filtered total count -> 3. paged rows
+    fake_session.execute.side_effect = [
+        _ScalarResult([("pending_approval", 12), ("resolved", 3)]),
+        _ScalarResult(15),
+        _ScalarResult(page_items),
+    ]
+
+    resp = await list_tickets(
+        employee,
+        fake_session,
+        scope="mine",
+        page=1,
+        page_size=10,
+        status=None,
+        category=None,
+        q=None,
+    )
+    assert resp["page"] == 1
+    assert resp["page_size"] == 10
+    assert resp["total"] == 15
+    assert resp["total_pages"] == 2
+    assert len(resp["tickets"]) == 10
+    assert resp["status_counts"]["pending_approval"] == 12
+    assert resp["status_counts"]["resolved"] == 3
+    assert resp["status_counts"]["all"] == 15

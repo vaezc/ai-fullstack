@@ -1127,9 +1127,25 @@ test("seeds enterprise IT/HR sample documents and enforces role-separated ticket
       return new Response(JSON.stringify({ documents: [] }), { status: 200 });
     }
     if (target.includes("/tickets") && method === "GET") {
+      const urlObj = new URL(target);
+      const reqPage = Number(urlObj.searchParams.get("page") ?? "1");
+      const reqPageSize = Number(urlObj.searchParams.get("page_size") ?? "10");
       return new Response(
         JSON.stringify({
           tickets: [currentTicket],
+          page: reqPage,
+          page_size: reqPageSize,
+          total: 15,
+          total_pages: 2,
+          status_counts: {
+            all: 15,
+            pending_approval: currentTicket.status === "pending_approval" ? 1 : 0,
+            open: currentTicket.status === "open" ? 1 : 0,
+            in_progress: 0,
+            resolved: currentTicket.status === "resolved" ? 1 : 0,
+            rejected: 0,
+            cancelled: 0,
+          },
           pending_approval_count: currentTicket.status === "pending_approval" ? 1 : 0,
         }),
         { status: 200 }
@@ -1203,4 +1219,11 @@ test("seeds enterprise IT/HR sample documents and enforces role-separated ticket
 
   await person.click(screen.getByRole("button", { name: "标记已解决" }));
   expect(await screen.findByText(/状态：已解决/)).toBeTruthy();
+
+  await person.click(screen.getByRole("button", { name: "下一页" }));
+  expect(await screen.findByText(/第 2\/2 页/)).toBeTruthy();
+  const page2Calls = fetcher.mock.calls.filter(([url]) =>
+    String(url).includes("/tickets") && String(url).includes("page=2")
+  );
+  expect(page2Calls.length).toBeGreaterThan(0);
 });

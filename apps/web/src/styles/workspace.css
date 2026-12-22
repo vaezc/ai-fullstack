@@ -1850,6 +1850,12 @@
   gap: 8px;
 }
 
+.ticket-search-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .ticket-filter-select {
   height: 34px;
   padding: 0 10px;
@@ -1894,6 +1900,13 @@
   align-items: start;
 }
 
+.ticket-list-column {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
 .ticket-list-pane {
   list-style: none;
   margin: 0;
@@ -1901,6 +1914,83 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.ticket-pagination {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--ui-border);
+  background: var(--surface-elevated);
+}
+
+.ticket-pagination-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ui-muted-foreground);
+}
+
+.ticket-pagination-summary strong {
+  color: var(--ui-foreground);
+}
+
+.ticket-pagesize-select {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--ui-border);
+  background: var(--surface-inset);
+  color: var(--ui-foreground);
+  font-size: 12px;
+}
+
+.ticket-pagination-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ticket-page-btn {
+  min-width: 30px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--ui-border);
+  background: var(--surface-inset);
+  color: var(--ui-foreground);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.ticket-page-btn:hover:not(:disabled) {
+  border-color: var(--border-hover);
+  background: var(--surface-hover);
+}
+
+.ticket-page-btn.is-active {
+  background: var(--ui-primary);
+  border-color: var(--ui-primary);
+  color: var(--ui-primary-foreground);
+  font-weight: 600;
+}
+
+.ticket-page-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ticket-page-ellipsis {
+  padding: 0 4px;
+  color: var(--ui-muted-foreground);
+  font-size: 12px;
 }
 
 .ticket-list-card {

@@ -31,12 +31,27 @@ type TicketPanelProps = {
   authChecking: boolean;
   tickets: ServiceTicket[];
   scope: TicketScope;
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+  statusFilter: string;
+  categoryFilter: string;
+  searchQuery: string;
+  statusCounts: Record<string, number> | null;
   pendingApprovalCount: number;
   loading: boolean;
   onBackToChat: () => void;
   onOpenLogin: () => void;
   onOpenRegister: () => void;
-  onScopeChange: (scope: TicketScope) => void;
+  onQueryChange: (patch: {
+    scope?: TicketScope;
+    page?: number;
+    pageSize?: number;
+    status?: string;
+    category?: string;
+    q?: string;
+  }) => void;
   onRefreshTickets: () => void;
   onCreateTicket: (payload: {
     category: "it_support" | "hr_service" | "admin_request";
@@ -105,17 +120,41 @@ function formatDateTime(iso?: string | null): string {
   });
 }
 
+function buildPageNumbers(current: number, totalPages: number): (number | "ellipsis")[] {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, idx) => idx + 1);
+  }
+  const pages: (number | "ellipsis")[] = [1];
+  const start = Math.max(2, current - 1);
+  const end = Math.min(totalPages - 1, current + 1);
+  if (start > 2) pages.push("ellipsis");
+  for (let p = start; p <= end; p += 1) {
+    pages.push(p);
+  }
+  if (end < totalPages - 1) pages.push("ellipsis");
+  pages.push(totalPages);
+  return pages;
+}
+
 export function TicketPanel({
   currentUser,
   authChecking,
   tickets,
   scope,
+  page,
+  pageSize,
+  total,
+  totalPages,
+  statusFilter,
+  categoryFilter,
+  searchQuery,
+  statusCounts: serverStatusCounts,
   pendingApprovalCount,
   loading,
   onBackToChat,
   onOpenLogin,
   onOpenRegister,
-  onScopeChange,
+  onQueryChange,
   onRefreshTickets,
   onCreateTicket,
   onReviewTicket,
@@ -133,9 +172,7 @@ export function TicketPanel({
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const [statusFilter, setStatusFilter] = useState<string>("all");
-  const [categoryFilter, setCategoryFilter] = useState<string>("all");
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchDraft, setSearchDraft] = useState(searchQuery);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const [reviewComment, setReviewComment] = useState("");
@@ -147,6 +184,17 @@ export function TicketPanel({
     currentUser?.role === "approver" || currentUser?.role === "admin";
 
   const statusCounts = useMemo(() => {
+    if (serverStatusCounts) {
+      return {
+        all: serverStatusCounts.all ?? total,
+        pending_approval: serverStatusCounts.pending_approval ?? 0,
+        open: serverStatusCounts.open ?? 0,
+        in_progress: serverStatusCounts.in_progress ?? 0,
+        resolved: serverStatusCounts.resolved ?? 0,
+        rejected: serverStatusCounts.rejected ?? 0,
+        cancelled: serverStatusCounts.cancelled ?? 0,
+      };
+    }
     const counts = {
       all: tickets.length,
       pending_approval: 0,
@@ -162,32 +210,13 @@ export function TicketPanel({
       }
     }
     return counts;
-  }, [tickets]);
+  }, [serverStatusCounts, tickets, total]);
 
-  const filteredTickets = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return tickets.filter((ticket) => {
-      if (statusFilter !== "all" && ticket.status !== statusFilter) {
-        return false;
-      }
-      if (categoryFilter !== "all" && ticket.category !== categoryFilter) {
-        return false;
-      }
-      if (q) {
-        const haystack = [
-          ticket.ticket_no,
-          ticket.title,
-          ticket.description,
-          ticket.requester_name ?? "",
-          ticket.approver_name ?? "",
-        ]
-          .join(" ")
-          .toLowerCase();
-        if (!haystack.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [tickets, statusFilter, categoryFilter, searchQuery]);
+  const filteredTickets = tickets;
+  const pageNumbers = useMemo(
+    () => buildPageNumbers(page, totalPages),
+    [page, totalPages]
+  );
 
   const selectedTicket = useMemo(() => {
     if (filteredTickets.length === 0) return null;
@@ -247,7 +276,6 @@ export function TicketPanel({
         setTitle("");
         setDescription("");
         setCreateOpen(false);
-        setStatusFilter("all");
       }
     } finally {
       setSubmitting(false);
@@ -391,8 +419,11 @@ export function TicketPanel({
                           scope === "pending_approval" ? "is-active" : ""
                         }`}
                         onClick={() => {
-                          setStatusFilter("all");
-                          onScopeChange("pending_approval");
+                          onQueryChange({
+                            scope: "pending_approval",
+                            status: "all",
+                            page: 1,
+                          });
                         }}
                       >
                         待我审批
@@ -410,8 +441,11 @@ export function TicketPanel({
                           scope === "all" ? "is-active" : ""
                         }`}
                         onClick={() => {
-                          setStatusFilter("all");
-                          onScopeChange("all");
+                          onQueryChange({
+                            scope: "all",
+                            status: "all",
+                            page: 1,
+                          });
                         }}
                       >
                         全部服务工单
@@ -424,8 +458,11 @@ export function TicketPanel({
                           scope === "mine" ? "is-active" : ""
                         }`}
                         onClick={() => {
-                          setStatusFilter("all");
-                          onScopeChange("mine");
+                          onQueryChange({
+                            scope: "mine",
+                            status: "all",
+                            page: 1,
+                          });
                         }}
                       >
                         我提交的
@@ -447,9 +484,13 @@ export function TicketPanel({
                       statusFilter === "pending_approval" ? "is-active" : ""
                     }`}
                     onClick={() =>
-                      setStatusFilter((prev) =>
-                        prev === "pending_approval" ? "all" : "pending_approval"
-                      )
+                      onQueryChange({
+                        status:
+                          statusFilter === "pending_approval"
+                            ? "all"
+                            : "pending_approval",
+                        page: 1,
+                      })
                     }
                   >
                     <span className="ticket-kpi-label">待审批</span>
@@ -463,9 +504,10 @@ export function TicketPanel({
                       statusFilter === "open" ? "is-active" : ""
                     }`}
                     onClick={() =>
-                      setStatusFilter((prev) =>
-                        prev === "open" ? "all" : "open"
-                      )
+                      onQueryChange({
+                        status: statusFilter === "open" ? "all" : "open",
+                        page: 1,
+                      })
                     }
                   >
                     <span className="ticket-kpi-label">待受理</span>
@@ -479,9 +521,11 @@ export function TicketPanel({
                       statusFilter === "in_progress" ? "is-active" : ""
                     }`}
                     onClick={() =>
-                      setStatusFilter((prev) =>
-                        prev === "in_progress" ? "all" : "in_progress"
-                      )
+                      onQueryChange({
+                        status:
+                          statusFilter === "in_progress" ? "all" : "in_progress",
+                        page: 1,
+                      })
                     }
                   >
                     <span className="ticket-kpi-label">处理中</span>
@@ -495,9 +539,10 @@ export function TicketPanel({
                       statusFilter === "resolved" ? "is-active" : ""
                     }`}
                     onClick={() =>
-                      setStatusFilter((prev) =>
-                        prev === "resolved" ? "all" : "resolved"
-                      )
+                      onQueryChange({
+                        status: statusFilter === "resolved" ? "all" : "resolved",
+                        page: 1,
+                      })
                     }
                   >
                     <span className="ticket-kpi-label">已解决</span>
@@ -524,7 +569,9 @@ export function TicketPanel({
                         className={`ticket-filter-pill ${
                           statusFilter === val ? "is-active" : ""
                         }`}
-                        onClick={() => setStatusFilter(val)}
+                        onClick={() =>
+                          onQueryChange({ status: val, page: 1 })
+                        }
                       >
                         {label}
                       </button>
@@ -535,20 +582,43 @@ export function TicketPanel({
                       aria-label="按分类筛选"
                       className="ticket-filter-select"
                       value={categoryFilter}
-                      onChange={(e) => setCategoryFilter(e.target.value)}
+                      onChange={(e) =>
+                        onQueryChange({ category: e.target.value, page: 1 })
+                      }
                     >
                       <option value="all">全部分类</option>
                       <option value="it_support">IT 支持</option>
                       <option value="hr_service">HR 服务</option>
                       <option value="admin_request">行政申请</option>
                     </select>
-                    <Input
-                      className="ticket-search-input"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="搜索编号、标题或发起人…"
-                      aria-label="搜索工单"
-                    />
+                    <form
+                      className="ticket-search-form"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        onQueryChange({ q: searchDraft, page: 1 });
+                      }}
+                    >
+                      <Input
+                        className="ticket-search-input"
+                        value={searchDraft}
+                        onChange={(e) => {
+                          const nextVal = e.target.value;
+                          setSearchDraft(nextVal);
+                          if (nextVal === "" && searchQuery !== "") {
+                            onQueryChange({ q: "", page: 1 });
+                          }
+                        }}
+                        placeholder="搜索编号、标题或发起人（回车）"
+                        aria-label="搜索工单"
+                      />
+                      <Button
+                        type="submit"
+                        className="secondary-sm-btn"
+                        disabled={loading}
+                      >
+                        搜索
+                      </Button>
+                    </form>
                   </div>
                 </div>
 
@@ -581,60 +651,139 @@ export function TicketPanel({
                   </div>
                 ) : (
                   <div className="ticket-workspace-split">
-                    <ul className="ticket-list-pane" aria-label="工单列表">
-                      {filteredTickets.map((ticket) => {
-                        const isSelected = selectedTicket?.id === ticket.id;
-                        return (
-                          <li key={ticket.id}>
-                            <button
-                              type="button"
-                              className={`ticket-list-card ${
-                                isSelected ? "is-selected" : ""
-                              }`}
-                              onClick={() => {
-                                setSelectedId(ticket.id);
-                                setActionError(null);
-                              }}
-                            >
-                              <div className="ticket-card-top">
-                                <span className="model-chip">
-                                  {ticket.ticket_no}
-                                </span>
-                                <span
-                                  className={`ticket-status-pill is-${ticket.status}`}
-                                >
-                                  {STATUS_LABELS[ticket.status] ?? ticket.status}
-                                </span>
-                                <span
-                                  className={`ticket-priority-dot is-${ticket.priority}`}
-                                >
-                                  {PRIORITY_LABELS[ticket.priority] ??
-                                    ticket.priority}
-                                </span>
-                              </div>
-                              <strong className="ticket-card-title">
-                                {ticket.title}
-                              </strong>
-                              <p className="ticket-card-excerpt">
-                                {ticket.description}
-                              </p>
-                              <div className="ticket-card-foot">
-                                <span>
-                                  {CATEGORY_LABELS[ticket.category] ??
-                                    ticket.category}
-                                </span>
-                                <span aria-hidden="true">·</span>
-                                <span>
-                                  发起：{ticket.requester_name ?? "我"}
-                                </span>
-                                <span aria-hidden="true">·</span>
-                                <span>{formatDateTime(ticket.created_at)}</span>
-                              </div>
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
+                    <div className="ticket-list-column">
+                      <ul className="ticket-list-pane" aria-label="工单列表">
+                        {filteredTickets.map((ticket) => {
+                          const isSelected = selectedTicket?.id === ticket.id;
+                          return (
+                            <li key={ticket.id}>
+                              <button
+                                type="button"
+                                className={`ticket-list-card ${
+                                  isSelected ? "is-selected" : ""
+                                }`}
+                                onClick={() => {
+                                  setSelectedId(ticket.id);
+                                  setActionError(null);
+                                }}
+                              >
+                                <div className="ticket-card-top">
+                                  <span className="model-chip">
+                                    {ticket.ticket_no}
+                                  </span>
+                                  <span
+                                    className={`ticket-status-pill is-${ticket.status}`}
+                                  >
+                                    {STATUS_LABELS[ticket.status] ??
+                                      ticket.status}
+                                  </span>
+                                  <span
+                                    className={`ticket-priority-dot is-${ticket.priority}`}
+                                  >
+                                    {PRIORITY_LABELS[ticket.priority] ??
+                                      ticket.priority}
+                                  </span>
+                                </div>
+                                <strong className="ticket-card-title">
+                                  {ticket.title}
+                                </strong>
+                                <p className="ticket-card-excerpt">
+                                  {ticket.description}
+                                </p>
+                                <div className="ticket-card-foot">
+                                  <span>
+                                    {CATEGORY_LABELS[ticket.category] ??
+                                      ticket.category}
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>
+                                    发起：{ticket.requester_name ?? "我"}
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{formatDateTime(ticket.created_at)}</span>
+                                </div>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+
+                      <nav
+                        className="ticket-pagination"
+                        aria-label="工单列表分页"
+                      >
+                        <div className="ticket-pagination-summary">
+                          <span>
+                            共 <strong>{total}</strong> 条 · 第 {page}/{totalPages} 页
+                          </span>
+                          <select
+                            aria-label="每页显示条数"
+                            className="ticket-pagesize-select"
+                            value={pageSize}
+                            disabled={loading}
+                            onChange={(e) =>
+                              onQueryChange({
+                                pageSize: Number(e.target.value),
+                                page: 1,
+                              })
+                            }
+                          >
+                            <option value={10}>10 条/页</option>
+                            <option value={20}>20 条/页</option>
+                            <option value={50}>50 条/页</option>
+                          </select>
+                        </div>
+
+                        <div className="ticket-pagination-controls">
+                          <button
+                            type="button"
+                            className="ticket-page-btn"
+                            disabled={loading || page <= 1}
+                            onClick={() =>
+                              onQueryChange({ page: Math.max(1, page - 1) })
+                            }
+                          >
+                            上一页
+                          </button>
+                          {pageNumbers.map((item, idx) =>
+                            item === "ellipsis" ? (
+                              <span
+                                key={`ellipsis-${idx}`}
+                                className="ticket-page-ellipsis"
+                                aria-hidden="true"
+                              >
+                                …
+                              </span>
+                            ) : (
+                              <button
+                                key={item}
+                                type="button"
+                                className={`ticket-page-btn ${
+                                  item === page ? "is-active" : ""
+                                }`}
+                                aria-current={item === page ? "page" : undefined}
+                                disabled={loading}
+                                onClick={() => onQueryChange({ page: item })}
+                              >
+                                {item}
+                              </button>
+                            )
+                          )}
+                          <button
+                            type="button"
+                            className="ticket-page-btn"
+                            disabled={loading || page >= totalPages}
+                            onClick={() =>
+                              onQueryChange({
+                                page: Math.min(totalPages, page + 1),
+                              })
+                            }
+                          >
+                            下一页
+                          </button>
+                        </div>
+                      </nav>
+                    </div>
 
                     {selectedTicket && (
                       <section

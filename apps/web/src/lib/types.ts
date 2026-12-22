@@ -317,6 +317,11 @@ export type ApiResult = {
   ticket?: ServiceTicket;
   tickets?: ServiceTicket[];
   scope?: TicketScope;
+  page?: number;
+  page_size?: number;
+  total?: number;
+  total_pages?: number;
+  status_counts?: Record<string, number>;
   pending_approval_count?: number;
   created_count?: number;
   skipped_count?: number;

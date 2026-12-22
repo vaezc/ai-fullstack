@@ -80,6 +80,11 @@ class ServiceTicketResponse(BaseModel):
 class ServiceTicketListResponse(BaseModel):
     tickets: list[ServiceTicketRead]
     scope: TicketScope = "mine"
+    page: int = 1
+    page_size: int = 10
+    total: int = 0
+    total_pages: int = 1
+    status_counts: dict[str, int] = Field(default_factory=dict)
     pending_approval_count: int = 0
     request_id: str | None = None
     trace: list[TraceStep] | None = None

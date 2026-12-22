@@ -1,10 +1,11 @@
+import math
 import secrets
 import uuid
 from datetime import datetime, timezone
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,7 +20,9 @@ from app.schemas.ticket import (
     ServiceTicketResponse,
     ServiceTicketReviewRequest,
     ServiceTicketStatusUpdate,
+    TicketCategory,
     TicketScope,
+    TicketStatus,
     TicketTimelineEvent,
 )
 
@@ -152,38 +155,108 @@ async def list_tickets(
     current_user: Annotated[User, Depends(require_authenticated_user)],
     session: Annotated[AsyncSession, Depends(get_db)],
     scope: TicketScope = Query(default="mine"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=10, ge=1, le=50),
+    status: TicketStatus | None = Query(default=None),
+    category: TicketCategory | None = Query(default=None),
+    q: str | None = Query(default=None, max_length=100),
 ):
-    """List service tickets scoped by user role (mine / pending_approval / all)."""
+    """List service tickets with server-side pagination, filtering, and role scoping."""
     approver = is_approver_user(current_user)
     effective_scope: TicketScope = scope
     if not approver and scope != "mine":
         raise HTTPException(status_code=403, detail="仅审批人或管理员可查看审批队列与全局工单。")
 
-    stmt = select(ServiceTicket)
+    base_conditions = []
     if effective_scope == "mine":
-        stmt = stmt.where(ServiceTicket.user_id == current_user.id)
+        base_conditions.append(ServiceTicket.user_id == current_user.id)
     elif effective_scope == "pending_approval":
-        stmt = stmt.where(
-            ServiceTicket.status == "pending_approval",
-            ServiceTicket.user_id != current_user.id,
+        base_conditions.append(ServiceTicket.status == "pending_approval")
+        base_conditions.append(ServiceTicket.user_id != current_user.id)
+
+    # Aggregate status counts across the entire current scope (independent of page/status filter)
+    status_counts: dict[str, int] = {
+        "all": 0,
+        "pending_approval": 0,
+        "open": 0,
+        "in_progress": 0,
+        "resolved": 0,
+        "rejected": 0,
+        "cancelled": 0,
+    }
+    group_stmt = select(ServiceTicket.status, func.count(ServiceTicket.id)).group_by(
+        ServiceTicket.status
+    )
+    if base_conditions:
+        group_stmt = group_stmt.where(*base_conditions)
+    for row_status, row_count in (await session.execute(group_stmt)).all():
+        cnt = int(row_count or 0)
+        if row_status in status_counts:
+            status_counts[row_status] = cnt
+        status_counts["all"] += cnt
+
+    filter_conditions = list(base_conditions)
+    if status is not None:
+        filter_conditions.append(ServiceTicket.status == status)
+    if category is not None:
+        filter_conditions.append(ServiceTicket.category == category)
+
+    search_term = (q or "").strip()
+    search_join_needed = bool(search_term)
+    if search_term:
+        pattern = f"%{search_term}%"
+        filter_conditions.append(
+            or_(
+                ServiceTicket.ticket_no.ilike(pattern),
+                ServiceTicket.title.ilike(pattern),
+                ServiceTicket.description.ilike(pattern),
+                User.display_name.ilike(pattern),
+                User.email.ilike(pattern),
+            )
         )
 
-    stmt = stmt.order_by(ServiceTicket.created_at.desc()).limit(100)
-    items = list((await session.execute(stmt)).scalars().all())
+    count_stmt = select(func.count(ServiceTicket.id)).select_from(ServiceTicket)
+    data_stmt = select(ServiceTicket)
+    if search_join_needed:
+        count_stmt = count_stmt.outerjoin(User, ServiceTicket.user_id == User.id)
+        data_stmt = data_stmt.outerjoin(User, ServiceTicket.user_id == User.id)
+    if filter_conditions:
+        count_stmt = count_stmt.where(*filter_conditions)
+        data_stmt = data_stmt.where(*filter_conditions)
+
+    total = int((await session.execute(count_stmt)).scalar() or 0)
+    total_pages = max(1, math.ceil(total / page_size))
+    safe_page = min(page, total_pages)
+    offset = (safe_page - 1) * page_size
+
+    data_stmt = (
+        data_stmt.order_by(ServiceTicket.created_at.desc())
+        .offset(offset)
+        .limit(page_size)
+    )
+    items = list((await session.execute(data_stmt)).scalars().all())
 
     pending_approval_count = 0
     if approver:
-        count_stmt = select(func.count(ServiceTicket.id)).where(
+        pending_stmt = select(func.count(ServiceTicket.id)).where(
             ServiceTicket.status == "pending_approval",
             ServiceTicket.user_id != current_user.id,
         )
-        pending_approval_count = int((await session.execute(count_stmt)).scalar() or 0)
+        pending_approval_count = int((await session.execute(pending_stmt)).scalar() or 0)
 
     serialized = await serialize_tickets(session, items, {current_user.id: current_user})
-    record_step("ticket.listed", statement=f"scope={effective_scope} count={len(serialized)}")
+    record_step(
+        "ticket.listed",
+        statement=f"scope={effective_scope} page={safe_page}/{total_pages} total={total}",
+    )
     return {
         "tickets": serialized,
         "scope": effective_scope,
+        "page": safe_page,
+        "page_size": page_size,
+        "total": total,
+        "total_pages": total_pages,
+        "status_counts": status_counts,
         "pending_approval_count": pending_approval_count,
         **trace_payload(),
     }
