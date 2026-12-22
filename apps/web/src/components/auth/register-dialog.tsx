@@ -69,10 +69,12 @@ export function RegisterDialog({
     const form = event.currentTarget;
     const fields = new FormData(form);
     const inviteCode = String(fields.get("invite_code") ?? "").trim();
+    const role = String(fields.get("role") ?? "employee").trim() || "employee";
     const payload: Record<string, string> = {
       email: String(fields.get("email") ?? "").trim(),
       display_name: String(fields.get("display_name") ?? "").trim(),
       password: String(fields.get("password") ?? ""),
+      role,
     };
     if (inviteCodeRequired) {
       payload.invite_code = inviteCode;
@@ -182,6 +184,22 @@ export function RegisterDialog({
             </PasswordInput>
             <FieldError match="valueMissing">请填写密码。</FieldError>
             <FieldError match="patternMismatch">密码需要 8–128 个字符。</FieldError>
+          </Field>
+
+          <Field name="role" disabled={busy}>
+            <FieldLabel>账号身份</FieldLabel>
+            <FieldDescription>
+              普通员工可提交与跟踪工单；审批人可审批并受理他人提交的工单（遵守职责分离，不可自审）。
+            </FieldDescription>
+            <select
+              name="role"
+              defaultValue="employee"
+              className="dialog-select"
+              disabled={busy}
+            >
+              <option value="employee">普通员工（提单与自助服务）</option>
+              <option value="approver">审批人 / IT·HR 服务台（审批与受理）</option>
+            </select>
           </Field>
 
           {inviteCodeRequired && (

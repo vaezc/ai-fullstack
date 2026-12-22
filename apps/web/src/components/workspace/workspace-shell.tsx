@@ -34,6 +34,8 @@ import {
   type RequestLogEntry,
   type RetrievedChunk,
   type ServiceTicket,
+  type TicketScope,
+  type TicketStatus,
   type TokenUsage,
   type TraceStep,
   type UsageSummary,
@@ -117,6 +119,8 @@ export function WorkspaceShell() {
   const [memoriesLoading, setMemoriesLoading] = useState(false);
   const [tickets, setTickets] = useState<ServiceTicket[]>([]);
   const [ticketsLoading, setTicketsLoading] = useState(false);
+  const [ticketScope, setTicketScope] = useState<TicketScope>("mine");
+  const [pendingApprovalCount, setPendingApprovalCount] = useState(0);
   const [resumingRunId, setResumingRunId] = useState<string | null>(null);
   const [registerOpen, setRegisterOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
@@ -325,10 +329,14 @@ export function WorkspaceShell() {
     }
   }, []);
 
-  const loadTickets = useCallback(async () => {
+  const loadTickets = useCallback(async (scope: TicketScope = "mine") => {
     setTicketsLoading(true);
     try {
-      const response = await fetch(`${API_BASE}/tickets`, {
+      const url =
+        scope === "mine"
+          ? `${API_BASE}/tickets`
+          : `${API_BASE}/tickets?scope=${encodeURIComponent(scope)}`;
+      const response = await fetch(url, {
         credentials: "include",
         cache: "no-store",
       });
@@ -336,6 +344,9 @@ export function WorkspaceShell() {
       const result: ApiResult = sanitizeApiResult(await response.json());
       if (Array.isArray(result.tickets)) {
         setTickets(result.tickets);
+      }
+      if (typeof result.pending_approval_count === "number") {
+        setPendingApprovalCount(result.pending_approval_count);
       }
     } catch {
       // Ignore offline/initial probe errors.
@@ -395,7 +406,12 @@ export function WorkspaceShell() {
           void loadConversations();
           void loadDocuments();
           void loadMemories();
-          void loadTickets();
+          const initialScope: TicketScope =
+            data.user.role === "approver" || data.user.role === "admin"
+              ? "all"
+              : "mine";
+          setTicketScope(initialScope);
+          void loadTickets(initialScope);
         }
       } catch {
         // Ignore offline/initial unauthenticated probe errors.
@@ -990,7 +1006,10 @@ export function WorkspaceShell() {
     void loadConversations(systemMsg);
     void loadDocuments();
     void loadMemories();
-    void loadTickets();
+    const initialScope: TicketScope =
+      user.role === "approver" || user.role === "admin" ? "all" : "mine";
+    setTicketScope(initialScope);
+    void loadTickets(initialScope);
   }
 
   async function handleSeedSamples(): Promise<{
@@ -1051,16 +1070,54 @@ export function WorkspaceShell() {
     }
   }
 
+  async function handleChangeTicketScope(nextScope: TicketScope) {
+    setTicketScope(nextScope);
+    await loadTickets(nextScope);
+  }
+
+  async function handleReviewTicket(
+    ticketId: string,
+    decision: "approved" | "rejected",
+    comment?: string
+  ): Promise<string | null> {
+    try {
+      const response = await fetch(`${API_BASE}/tickets/${ticketId}/review`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          decision,
+          comment: comment?.trim() || undefined,
+        }),
+      });
+      const result: ApiResult = sanitizeApiResult(await response.json());
+      if (!response.ok || !result.ticket) {
+        return formatApiError(result, "工单审批失败，请稍后重试。");
+      }
+      setTickets((prev) => {
+        if (ticketScope === "pending_approval") {
+          return prev.filter((item) => item.id !== ticketId);
+        }
+        return prev.map((item) => (item.id === ticketId ? result.ticket! : item));
+      });
+      setPendingApprovalCount((prev) => Math.max(0, prev - 1));
+      return null;
+    } catch {
+      return "无法连接服务器执行审批，请稍后重试。";
+    }
+  }
+
   async function handleUpdateTicketStatus(
     ticketId: string,
-    status: "open" | "in_progress" | "resolved" | "cancelled"
+    status: TicketStatus,
+    note?: string
   ): Promise<string | null> {
     try {
       const response = await fetch(`${API_BASE}/tickets/${ticketId}`, {
         method: "PATCH",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({ status, note: note?.trim() || undefined }),
       });
       const result: ApiResult = sanitizeApiResult(await response.json());
       if (!response.ok || !result.ticket) {
@@ -1470,6 +1527,8 @@ export function WorkspaceShell() {
       setDocuments([]);
       setMemories([]);
       setTickets([]);
+      setTicketScope("mine");
+      setPendingApprovalCount(0);
     }
   }
 
@@ -1513,9 +1572,14 @@ export function WorkspaceShell() {
             logCount={requestLogs.length}
             memoryCount={memories.length}
             ticketCount={
-              tickets.filter(
-                (t) => t.status === "open" || t.status === "in_progress"
-              ).length
+              currentUser?.role === "approver" || currentUser?.role === "admin"
+                ? pendingApprovalCount
+                : tickets.filter(
+                    (t) =>
+                      t.status === "pending_approval" ||
+                      t.status === "open" ||
+                      t.status === "in_progress"
+                  ).length
             }
             onCreateConversation={() => void handleCreateConversation()}
             onSelectConversation={handleSelectConversation}
@@ -1589,11 +1653,16 @@ export function WorkspaceShell() {
               currentUser={currentUser}
               authChecking={authChecking}
               tickets={tickets}
+              scope={ticketScope}
+              pendingApprovalCount={pendingApprovalCount}
               loading={ticketsLoading}
               onBackToChat={() => setActiveView("chat")}
               onOpenLogin={() => setLoginOpen(true)}
               onOpenRegister={() => setRegisterOpen(true)}
+              onScopeChange={(nextScope) => void handleChangeTicketScope(nextScope)}
+              onRefreshTickets={() => void loadTickets(ticketScope)}
               onCreateTicket={handleCreateTicket}
+              onReviewTicket={handleReviewTicket}
               onUpdateTicketStatus={handleUpdateTicketStatus}
             />
 

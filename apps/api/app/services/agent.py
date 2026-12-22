@@ -48,9 +48,11 @@ HITL_WRITE_TOOL_NAMES = frozenset(
 )
 
 TICKET_STATUS_LABELS = {
+    "pending_approval": "待审批",
     "open": "待受理",
     "in_progress": "处理中",
     "resolved": "已解决",
+    "rejected": "已驳回",
     "cancelled": "已取消",
 }
 
@@ -169,7 +171,14 @@ READ_ONLY_TOOLS_SCHEMA: list[dict[str, Any]] = [
                 "properties": {
                     "status": {
                         "type": "string",
-                        "enum": ["open", "in_progress", "resolved", "cancelled"],
+                        "enum": [
+                            "pending_approval",
+                            "open",
+                            "in_progress",
+                            "resolved",
+                            "rejected",
+                            "cancelled",
+                        ],
                         "description": "可选，按工单状态筛选。",
                     },
                     "limit": {
@@ -610,7 +619,14 @@ async def execute_read_only_tool(
                 status_filter = str(args.get("status") or "").strip().lower()
                 limit = max(1, min(10, int(args.get("limit") or 5)))
                 stmt = select(ServiceTicket).where(ServiceTicket.user_id == user_id)
-                if status_filter in {"open", "in_progress", "resolved", "cancelled"}:
+                if status_filter in {
+                    "pending_approval",
+                    "open",
+                    "in_progress",
+                    "resolved",
+                    "rejected",
+                    "cancelled",
+                }:
                     stmt = stmt.where(ServiceTicket.status == status_filter)
                 stmt = stmt.order_by(ServiceTicket.created_at.desc()).limit(limit)
                 tickets = (await tool_session.execute(stmt)).scalars().all()

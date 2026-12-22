@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, field_validator
 
@@ -10,6 +11,7 @@ class UserCreate(BaseModel):
     email: EmailStr = Field(max_length=255)
     display_name: str = Field(min_length=1, max_length=100)
     password: SecretStr = Field(min_length=8, max_length=128)
+    role: Literal["employee", "approver"] = "employee"
     invite_code: str | None = Field(default=None, max_length=128)
 
     @field_validator("email", mode="before")
@@ -37,6 +39,7 @@ class UserRead(BaseModel):
     id: uuid.UUID
     email: str
     display_name: str | None
+    role: str = "employee"
     is_active: bool
     created_at: datetime
 

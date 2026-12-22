@@ -8,7 +8,24 @@ from app.schemas.common import TraceStep
 
 TicketCategory = Literal["it_support", "hr_service", "admin_request"]
 TicketPriority = Literal["low", "normal", "high", "urgent"]
-TicketStatus = Literal["open", "in_progress", "resolved", "cancelled"]
+TicketStatus = Literal[
+    "pending_approval",
+    "open",
+    "in_progress",
+    "resolved",
+    "rejected",
+    "cancelled",
+]
+TicketScope = Literal["mine", "pending_approval", "all"]
+TicketReviewDecision = Literal["approved", "rejected"]
+
+
+class TicketTimelineEvent(BaseModel):
+    action: str
+    actor_name: str
+    actor_role: str = "employee"
+    at: str
+    note: str | None = None
 
 
 class ServiceTicketCreate(BaseModel):
@@ -18,8 +35,14 @@ class ServiceTicketCreate(BaseModel):
     description: str = Field(min_length=1, max_length=4000)
 
 
+class ServiceTicketReviewRequest(BaseModel):
+    decision: TicketReviewDecision
+    comment: str | None = Field(default=None, max_length=1000)
+
+
 class ServiceTicketStatusUpdate(BaseModel):
     status: TicketStatus
+    note: str | None = Field(default=None, max_length=1000)
 
 
 class ServiceTicketRead(BaseModel):
@@ -32,8 +55,18 @@ class ServiceTicketRead(BaseModel):
     title: str
     description: str
     status: str
+    requester_id: uuid.UUID
+    requester_name: str
+    requester_email: str | None = None
+    approver_id: uuid.UUID | None = None
+    approver_name: str | None = None
+    assignee_id: uuid.UUID | None = None
+    assignee_name: str | None = None
+    approval_comment: str | None = None
+    approved_at: datetime | None = None
     conversation_id: uuid.UUID | None = None
     agent_run_id: uuid.UUID | None = None
+    timeline: list[TicketTimelineEvent] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
@@ -46,5 +79,7 @@ class ServiceTicketResponse(BaseModel):
 
 class ServiceTicketListResponse(BaseModel):
     tickets: list[ServiceTicketRead]
+    scope: TicketScope = "mine"
+    pending_approval_count: int = 0
     request_id: str | None = None
     trace: list[TraceStep] | None = None

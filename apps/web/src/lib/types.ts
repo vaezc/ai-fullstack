@@ -16,10 +16,13 @@ export type TraceStep = {
   statement?: string;
 };
 
+export type UserRole = "employee" | "approver" | "admin";
+
 export type PublicUser = {
   id: string;
   email: string;
   display_name: string | null;
+  role?: UserRole | string;
   is_active: boolean;
   created_at: string;
 };
@@ -193,6 +196,24 @@ export type UserMemory = {
   updated_at: string;
 };
 
+export type TicketStatus =
+  | "pending_approval"
+  | "open"
+  | "in_progress"
+  | "resolved"
+  | "rejected"
+  | "cancelled";
+
+export type TicketScope = "mine" | "pending_approval" | "all";
+
+export type TicketTimelineEvent = {
+  action: string;
+  actor_name: string;
+  actor_role?: string;
+  at: string;
+  note?: string | null;
+};
+
 export type ServiceTicket = {
   id: string;
   ticket_no: string;
@@ -200,9 +221,19 @@ export type ServiceTicket = {
   priority: "low" | "normal" | "high" | "urgent" | string;
   title: string;
   description: string;
-  status: "open" | "in_progress" | "resolved" | "cancelled" | string;
+  status: TicketStatus | string;
+  requester_id?: string;
+  requester_name?: string;
+  requester_email?: string | null;
+  approver_id?: string | null;
+  approver_name?: string | null;
+  assignee_id?: string | null;
+  assignee_name?: string | null;
+  approval_comment?: string | null;
+  approved_at?: string | null;
   conversation_id?: string | null;
   agent_run_id?: string | null;
+  timeline?: TicketTimelineEvent[];
   created_at: string;
   updated_at: string;
 };
@@ -285,6 +316,8 @@ export type ApiResult = {
   created_ticket?: ServiceTicket | null;
   ticket?: ServiceTicket;
   tickets?: ServiceTicket[];
+  scope?: TicketScope;
+  pending_approval_count?: number;
   created_count?: number;
   skipped_count?: number;
   embedding_provider?: string;
@@ -388,4 +421,8 @@ export const TRACE_STAGE_LABELS: Record<string, [string, string]> = {
   "memory.deleted": ["长期记忆已删除", "routers/agent.py · delete_memory"],
   "agent.runs.listed": ["已拉取 Agent 断点审批记录", "routers/agent.py · list_agent_runs"],
   "agent.run.resumed": ["已从数据库断点恢复 Agent 执行", "routers/agent.py · resume_agent_run"],
+  "ticket.listed": ["已拉取企业服务工单列表", "routers/tickets.py · list_tickets"],
+  "ticket.created": ["工单已提交并进入审批队列", "routers/tickets.py · create_ticket"],
+  "ticket.reviewed": ["审批人已完成工单审批", "routers/tickets.py · review_ticket"],
+  "ticket.updated": ["工单受理状态已更新", "routers/tickets.py · update_ticket_status"],
 };

@@ -52,7 +52,12 @@ async def create_user(
 
         hashed = await run_in_threadpool(password_hash.hash, payload.password.get_secret_value())
         record_step("password.hashed")
-        user = User(email=str(payload.email), display_name=payload.display_name, hashed_password=hashed)
+        user = User(
+            email=str(payload.email),
+            display_name=payload.display_name,
+            role=payload.role,
+            hashed_password=hashed,
+        )
         session.add(user)
         record_step("session.added")
         await session.flush()

@@ -78,18 +78,18 @@ function getInterruptTitle(interrupt: AgentInterrupt, devMode: boolean): string 
   }
 
   if (interrupt.status === "completed") {
-    if (interrupt.tool_name === "create_service_ticket") return "工单已提交";
+    if (interrupt.tool_name === "create_service_ticket") return "工单已提交审批";
     return interrupt.tool_name === "save_knowledge_note"
       ? "已保存到知识库"
       : "已保存为个人记忆";
   }
   if (interrupt.status === "rejected") {
     return interrupt.tool_name === "create_service_ticket"
-      ? "已取消提单"
+      ? "已取消提单草稿"
       : "已取消保存";
   }
   if (interrupt.tool_name === "create_service_ticket") {
-    return "确认提交企业服务工单？";
+    return "确认工单草稿并提交审批？";
   }
   return interrupt.tool_name === "save_knowledge_note"
     ? "确认保存到知识库？"
@@ -113,8 +113,8 @@ function getInterruptDescription(
           ? "行政申请"
           : "IT 支持";
     return title
-      ? `工单类型：${catLabel} · 标题：「${title}」。请核对无误后确认提交，将正式写入工单台账。`
-      : "请核对工单信息无误后确认提交，将正式写入企业服务工单台账。";
+      ? `工单类型：${catLabel} · 标题：「${title}」。请先由本人复核草稿信息，确认后将正式提交至审批队列，由审批人审核处理。`
+      : "请核对工单草稿无误后确认提交，将正式进入审批队列等待审批人审核。";
   }
   if (interrupt.tool_name === "save_knowledge_note") {
     return "保存后可在后续对话中通过知识库检索引用。";
@@ -454,7 +454,7 @@ export function ChatPanel({
                                       ? "批准执行"
                                       : message.interrupt.tool_name ===
                                           "create_service_ticket"
-                                        ? "确认提交工单"
+                                        ? "确认并提交审批"
                                         : "确认保存"}
                                 </Button>
                                 <Button

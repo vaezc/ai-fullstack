@@ -1,7 +1,8 @@
 import uuid
+from datetime import datetime
 from typing import Any
 
-from sqlalchemy import CheckConstraint, ForeignKey, String, Text, text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -9,7 +10,7 @@ from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
 
 class ServiceTicket(UUIDPrimaryKeyMixin, TimestampMixin, Base):
-    """Enterprise IT/HR/Admin service ticket created via HITL agent approval or desk."""
+    """Enterprise IT/HR/Admin service ticket with role-separated approval workflow."""
 
     __tablename__ = "service_tickets"
     __table_args__ = (
@@ -22,7 +23,7 @@ class ServiceTicket(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="service_tickets_priority",
         ),
         CheckConstraint(
-            "status IN ('open', 'in_progress', 'resolved', 'cancelled')",
+            "status IN ('pending_approval', 'open', 'in_progress', 'resolved', 'rejected', 'cancelled')",
             name="service_tickets_status",
         ),
     )
@@ -33,6 +34,18 @@ class ServiceTicket(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ForeignKey("users.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
+    )
+    approver_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    assignee_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
     )
     conversation_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
@@ -60,8 +73,10 @@ class ServiceTicket(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     description: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(
         String(32),
-        default="open",
-        server_default=text("'open'"),
+        default="pending_approval",
+        server_default=text("'pending_approval'"),
         nullable=False,
     )
+    approval_comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     metadata_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)

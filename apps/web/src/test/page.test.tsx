@@ -376,6 +376,7 @@ test("registers via dialog, logs event into chat, and inspects trace in drawer w
     email: "learner@example.com",
     display_name: "学习者",
     password,
+    role: "employee",
   });
 
   expect(screen.queryByRole("button", { name: "查看请求链路" })).toBeNull();
@@ -992,6 +993,7 @@ test("renders invite code field and submits invite_code when backend requires in
     email: "learner@example.com",
     display_name: "学习者",
     password,
+    role: "employee",
     invite_code: "demo-2026",
   });
 });
@@ -1053,19 +1055,38 @@ test("shows cloud-demo degradation notice when backend disables async PDF/image 
   expect(fileInput?.getAttribute("accept")).not.toContain(".pdf");
 });
 
-test("seeds enterprise IT/HR sample documents and manages service tickets in ticket desk tab", async () => {
-  const sampleTicket = {
+test("seeds enterprise IT/HR sample documents and enforces role-separated ticket approval", async () => {
+  const approverUser = {
+    ...mockUser,
+    id: "user-approver-1",
+    email: "approver@example.com",
+    display_name: "李主管",
+    role: "approver",
+  };
+  const employeeTicket = {
     id: "ticket-1",
     ticket_no: "TK-20261218-AB12",
     category: "it_support",
     priority: "high",
     title: "开通公司内网 VPN 权限",
     description: "居家办公需要访问 GitLab 与测试环境。",
-    status: "open",
+    status: "pending_approval",
+    requester_id: "user-employee-1",
+    requester_name: "张三",
     agent_run_id: "run-1",
+    timeline: [
+      {
+        action: "submitted",
+        actor_name: "张三",
+        actor_role: "employee",
+        at: "2026-12-18T02:00:00Z",
+        note: "提交工单",
+      },
+    ],
     created_at: "2026-12-18T02:00:00Z",
     updated_at: "2026-12-18T02:00:00Z",
   };
+  let currentTicket = { ...employeeTicket };
   const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const target = String(url);
     const method = (init?.method ?? "GET").toUpperCase();
@@ -1079,7 +1100,7 @@ test("seeds enterprise IT/HR sample documents and manages service tickets in tic
       );
     }
     if (target.endsWith("/auth/me")) {
-      return new Response(JSON.stringify({ user: mockUser }), { status: 200 });
+      return new Response(JSON.stringify({ user: approverUser }), { status: 200 });
     }
     if (target.endsWith("/documents/seed-samples") && method === "POST") {
       return new Response(
@@ -1105,18 +1126,37 @@ test("seeds enterprise IT/HR sample documents and manages service tickets in tic
     if (target.endsWith("/documents")) {
       return new Response(JSON.stringify({ documents: [] }), { status: 200 });
     }
-    if (target.endsWith("/tickets") && method === "GET") {
-      return new Response(JSON.stringify({ tickets: [sampleTicket] }), {
+    if (target.includes("/tickets") && method === "GET") {
+      return new Response(
+        JSON.stringify({
+          tickets: [currentTicket],
+          pending_approval_count: currentTicket.status === "pending_approval" ? 1 : 0,
+        }),
+        { status: 200 }
+      );
+    }
+    if (target.endsWith("/tickets/ticket-1/review") && method === "POST") {
+      currentTicket = {
+        ...currentTicket,
+        status: "open",
+        approver_id: approverUser.id,
+        approver_name: "李主管",
+        approval_comment: "审批通过",
+      };
+      return new Response(JSON.stringify({ ticket: currentTicket }), {
         status: 200,
       });
     }
     if (target.endsWith("/tickets/ticket-1") && method === "PATCH") {
-      return new Response(
-        JSON.stringify({
-          ticket: { ...sampleTicket, status: "resolved" },
-        }),
-        { status: 200 }
-      );
+      currentTicket = {
+        ...currentTicket,
+        status: "resolved",
+        assignee_id: approverUser.id,
+        assignee_name: "李主管",
+      };
+      return new Response(JSON.stringify({ ticket: currentTicket }), {
+        status: 200,
+      });
     }
     if (target.endsWith("/conversations")) {
       return new Response(JSON.stringify({ conversations: [] }), { status: 200 });
@@ -1155,8 +1195,11 @@ test("seeds enterprise IT/HR sample documents and manages service tickets in tic
   expect(await screen.findByText(/已导入 2 份企业 IT\/HR 制度样板文档/)).toBeTruthy();
 
   await person.click(screen.getByRole("tab", { name: /工单/ }));
-  expect(await screen.findByText("TK-20261218-AB12")).toBeTruthy();
-  expect(screen.getByText("开通公司内网 VPN 权限")).toBeTruthy();
+  expect((await screen.findAllByText("TK-20261218-AB12")).length).toBeGreaterThan(0);
+  expect(screen.getAllByText("开通公司内网 VPN 权限").length).toBeGreaterThan(0);
+
+  await person.click(screen.getByRole("button", { name: "同意通过" }));
+  expect(await screen.findByText(/状态：待受理/)).toBeTruthy();
 
   await person.click(screen.getByRole("button", { name: "标记已解决" }));
   expect(await screen.findByText(/状态：已解决/)).toBeTruthy();

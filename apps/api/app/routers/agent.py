@@ -12,7 +12,7 @@ from app.core.deps import require_authenticated_user
 from app.core.observability import record_step, trace_payload
 from app.db.session import get_db
 from app.models import AgentRun, Conversation, Document, DocumentChunk, Message, ServiceTicket, User, UserMemory
-from app.routers.tickets import generate_ticket_no
+from app.routers.tickets import build_timeline_event, generate_ticket_no, serialize_tickets
 from app.schemas.agent import (
     AgentResumeRequest,
     AgentResumeResponse,
@@ -311,8 +311,9 @@ async def resume_agent_run(
             if not title or not description:
                 raise HTTPException(status_code=422, detail="工单标题或详细说明不能为空。")
 
+            now = datetime.now(timezone.utc)
             ticket = ServiceTicket(
-                ticket_no=generate_ticket_no(),
+                ticket_no=generate_ticket_no(now),
                 user_id=current_user.id,
                 conversation_id=run.conversation_id,
                 agent_run_id=run.id,
@@ -320,25 +321,38 @@ async def resume_agent_run(
                 priority=priority,
                 title=title,
                 description=description,
-                status="open",
-                metadata_json={"source": "agent_hitl", "run_id": str(run.id)},
+                status="pending_approval",
+                metadata_json={
+                    "source": "agent_hitl",
+                    "run_id": str(run.id),
+                    "timeline": [
+                        build_timeline_event(
+                            "submitted",
+                            current_user,
+                            note="通过 AI 助手草拟并经本人复核提交，进入审批队列",
+                            at=now,
+                        )
+                    ],
+                },
             )
             session.add(ticket)
             await session.flush()
-            created_ticket = ServiceTicketRead.model_validate(ticket)
+            created_ticket = (
+                await serialize_tickets(session, [ticket], {current_user.id: current_user})
+            )[0]
             cat_label = TICKET_CATEGORY_LABELS.get(category, category)
             pri_label = TICKET_PRIORITY_LABELS.get(priority, priority)
             run.status = "completed"
             run.decision = "approved"
             run.pending_tool_args = tool_args
-            run.result_summary = f"已提交工单 {ticket.ticket_no}（{cat_label}）：{title}"
+            run.result_summary = f"已提交工单 {ticket.ticket_no}（{cat_label}，待审批）：{title}"
             reply_content = (
-                f"已确认并正式提交企业服务工单：\n"
+                f"工单草稿已确认并正式提交至审批队列：\n"
                 f"- **工单编号**：`{ticket.ticket_no}`\n"
                 f"- **工单类型**：{cat_label}（优先级：{pri_label}）\n"
                 f"- **工单标题**：{title}\n"
-                f"- **当前状态**：待受理\n\n"
-                f"你可以在左侧「工单」台账中随时查看进度或模拟流转状态。"
+                f"- **当前状态**：待审批（将由审批人/服务台审核处理）\n\n"
+                f"你可以在左侧「工单」台账中随时跟踪审批进度。"
             )
         else:
             raise HTTPException(status_code=400, detail=f"不支持的工具类型：{tool_name}")
