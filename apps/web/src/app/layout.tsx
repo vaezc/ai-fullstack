@@ -8,7 +8,7 @@ export const metadata: Metadata = {
   description: "Next.js + FastAPI + pgvector + Redis AI 对话与知识库工作台",
 };
 
-const themeInitScript = `try{var v=localStorage.getItem(${JSON.stringify(THEME_STORAGE_KEY)});document.documentElement.dataset.colorScheme=(v==="light"||v==="dark"||v==="system")?v:"system";}catch{document.documentElement.dataset.colorScheme="system";}`;
+const themeInitScript = `try{var v=localStorage.getItem(${JSON.stringify(THEME_STORAGE_KEY)});document.documentElement.dataset.colorScheme=(v==="light"||v==="dark"||v==="system")?v:"light";}catch{document.documentElement.dataset.colorScheme="light";}`;
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
