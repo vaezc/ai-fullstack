@@ -43,6 +43,8 @@ import {
   type ViewMode,
 } from "@/lib/types";
 import { ChatPanel } from "./chat-panel";
+import { CommandPalette } from "./command-palette";
+import { ContextDock } from "./context-dock";
 import { KnowledgePanel } from "./knowledge-panel";
 import { MemoryPanel } from "./memory-panel";
 import { Sidebar } from "./sidebar";
@@ -134,6 +136,9 @@ export function WorkspaceShell() {
   const [loginOpen, setLoginOpen] = useState(false);
   const devModeAllowed = isDevModeAllowed();
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [dockOpen, setDockOpen] = useState(true);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [devMode, setDevMode] = useState(false);
   const effectiveDevMode = devModeAllowed && devMode;
   const [inviteCodeRequired, setInviteCodeRequired] = useState(false);
@@ -1658,7 +1663,11 @@ export function WorkspaceShell() {
     <Preferences preferences={[colorScheme]}>
       <div className="app-shell">
         <Tabs
-          className="workspace-tabs"
+          className={`workspace-tabs ${
+            sidebarOpen ? "has-sidebar" : "is-sidebar-collapsed"
+          } ${
+            activeView === "chat" && dockOpen ? "has-dock" : "no-dock"
+          }`}
           value={activeView}
           onValueChange={(value) => {
             if (
@@ -1673,6 +1682,7 @@ export function WorkspaceShell() {
         >
           <Sidebar
             activeView={activeView}
+            sidebarOpen={sidebarOpen}
             conversations={conversations}
             activeConversationId={activeConversation?.id ?? ""}
             currentUser={currentUser}
@@ -1696,6 +1706,8 @@ export function WorkspaceShell() {
                       t.status === "in_progress"
                   ).length
             }
+            onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
+            onOpenCommandPalette={() => setPaletteOpen(true)}
             onCreateConversation={() => void handleCreateConversation()}
             onSelectConversation={handleSelectConversation}
             onDeleteConversation={(id) => void handleDeleteConversation(id)}
@@ -1730,6 +1742,9 @@ export function WorkspaceShell() {
               draft={draft}
               isStreaming={isStreaming}
               resumingRunId={resumingRunId}
+              dockOpen={dockOpen}
+              onToggleDock={() => setDockOpen((prev) => !prev)}
+              onOpenCommandPalette={() => setPaletteOpen(true)}
               onRagChange={setRagEnabled}
               onDraftChange={setDraft}
               onSendMessage={(text) => void handleSendMessage(text)}
@@ -1811,7 +1826,39 @@ export function WorkspaceShell() {
               onDeleteMemory={handleDeleteMemory}
             />
           </main>
+
+          {activeView === "chat" && (
+            <ContextDock
+              open={dockOpen}
+              currentUser={currentUser}
+              messages={activeConversation?.messages ?? []}
+              tickets={tickets}
+              pendingApprovalCount={pendingApprovalCount}
+              ragEnabled={ragEnabled}
+              isStreaming={isStreaming}
+              devMode={effectiveDevMode}
+              onClose={() => setDockOpen(false)}
+              onNavigateView={(view) => setActiveView(view)}
+              onQuickPrompt={(prompt) => {
+                setActiveView("chat");
+                void handleSendMessage(prompt);
+              }}
+            />
+          )}
         </Tabs>
+
+        <CommandPalette
+          open={paletteOpen}
+          onOpenChange={setPaletteOpen}
+          conversations={conversations}
+          dockOpen={dockOpen}
+          sidebarOpen={sidebarOpen}
+          onCreateConversation={() => void handleCreateConversation()}
+          onSelectConversation={handleSelectConversation}
+          onNavigateView={(view) => setActiveView(view)}
+          onToggleDock={() => setDockOpen((prev) => !prev)}
+          onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
+        />
 
         <RegisterDialog
           open={registerOpen}

@@ -1227,3 +1227,53 @@ test("seeds enterprise IT/HR sample documents and enforces role-separated ticket
   );
   expect(page2Calls.length).toBeGreaterThan(0);
 });
+
+test("supports cockpit live workbench dock toggle, sidebar collapse, and command palette", async () => {
+  const fetcher = vi.fn(async (url: string | URL | Request) => {
+    const target = String(url);
+    if (target.endsWith("/auth/config")) {
+      return new Response(
+        JSON.stringify({
+          invite_code_required: false,
+          document_async_upload_enabled: false,
+        }),
+        { status: 200 }
+      );
+    }
+    if (target.endsWith("/auth/me")) {
+      return new Response(JSON.stringify({ detail: "unauthenticated" }), {
+        status: 401,
+      });
+    }
+    return new Response(
+      JSON.stringify({ status: "ok", checks: { postgres: "ok", redis: "ok" } }),
+      { status: 200 }
+    );
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  const person = userEvent.setup();
+  render(<HomePage />);
+
+  expect(await screen.findByText("Live Workbench")).toBeTruthy();
+
+  // Toggle right live workbench dock off and on
+  await person.click(screen.getByRole("button", { name: "收起伴随工作台" }));
+  expect(screen.queryByText("Live Workbench")).toBeNull();
+  await person.click(screen.getByRole("button", { name: "工作台" }));
+  expect(await screen.findByText("Live Workbench")).toBeTruthy();
+
+  // Collapse and expand session sidebar from activity rail
+  await person.click(screen.getByRole("button", { name: "折叠会话侧栏" }));
+  expect(screen.queryByText("最近会话")).toBeNull();
+  await person.click(screen.getByRole("button", { name: "展开会话侧栏" }));
+  expect(await screen.findByText("最近会话")).toBeTruthy();
+
+  // Open command palette and jump to knowledge tab
+  await person.click(screen.getByRole("button", { name: "打开全局命令面板" }));
+  expect(await screen.findByLabelText("搜索命令")).toBeTruthy();
+  await person.click(screen.getByRole("option", { name: /打开知识库/ }));
+  expect(
+    screen.getByRole("tab", { name: "知识库" }).getAttribute("aria-selected")
+  ).toBe("true");
+});

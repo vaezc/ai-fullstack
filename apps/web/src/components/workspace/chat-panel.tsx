@@ -52,6 +52,9 @@ type ChatPanelProps = {
   draft: string;
   isStreaming: boolean;
   resumingRunId: string | null;
+  dockOpen?: boolean;
+  onToggleDock?: () => void;
+  onOpenCommandPalette?: () => void;
   onRagChange: (enabled: boolean) => void;
   onDraftChange: (value: string) => void;
   onSendMessage: (text: string) => void;
@@ -132,6 +135,9 @@ export function ChatPanel({
   draft,
   isStreaming,
   resumingRunId,
+  dockOpen = true,
+  onToggleDock,
+  onOpenCommandPalette,
   onRagChange,
   onDraftChange,
   onSendMessage,
@@ -168,8 +174,12 @@ export function ChatPanel({
 
   return (
     <TabsPanel className="stage-panel" value="chat">
-      <header className="stage-header">
+      <header className="stage-header cockpit-header">
         <div className="stage-title-group">
+          <span
+            className={`cockpit-live-dot ${isStreaming ? "is-live" : ""}`}
+            aria-hidden="true"
+          />
           <h1>{conversation?.title ?? "新对话"}</h1>
           {devMode && (
             <span className="model-chip">
@@ -178,6 +188,17 @@ export function ChatPanel({
           )}
         </div>
         <div className="stage-actions">
+          {onOpenCommandPalette && (
+            <button
+              type="button"
+              className="cmd-trigger-btn"
+              onClick={onOpenCommandPalette}
+              title="打开全局命令面板 (⌘K)"
+            >
+              <span>命令</span>
+              <kbd>⌘K</kbd>
+            </button>
+          )}
           <label className="rag-switch">
             <span>知识库检索</span>
             <Switch
@@ -187,6 +208,17 @@ export function ChatPanel({
               <SwitchThumb className="switch-thumb" />
             </Switch>
           </label>
+          {onToggleDock && (
+            <button
+              type="button"
+              className={`dock-toggle-btn ${dockOpen ? "is-active" : ""}`}
+              onClick={onToggleDock}
+              aria-pressed={dockOpen}
+              title={dockOpen ? "收起右侧伴随工作台" : "展开右侧伴随工作台"}
+            >
+              工作台
+            </button>
+          )}
           {authChecking ? (
             <span
               className="skeleton-pill"
@@ -249,12 +281,17 @@ export function ChatPanel({
                 </div>
               </div>
             ) : !conversation || conversation.messages.length === 0 ? (
-              <div className="chat-empty">
-                <div className="chat-empty-badge">AI Workspace</div>
-                <h2>你好，今天想处理什么？</h2>
-                <p>
-                  结合你的个人知识库与长期偏好，随时发起提问、整理文档或沉淀常用信息。
-                </p>
+              <div className="chat-empty cockpit-launchpad">
+                <div className="cockpit-launchpad-hero">
+                  <div className="chat-empty-badge">
+                    <span className="cockpit-live-dot is-live" aria-hidden="true" />
+                    Agent Cockpit · 在线就绪
+                  </div>
+                  <h2>你好，今天想处理什么？</h2>
+                  <p>
+                    在中央下达指令，右侧实时联动知识出处、长期记忆、执行轨迹与企业工单队列；随时按 <kbd className="inline-kbd">⌘K</kbd> 切换视角。
+                  </p>
+                </div>
                 <div className="prompt-grid" role="group" aria-label="快捷提问">
                   {SUGGESTED_PROMPTS.map((item) => (
                     <Button
