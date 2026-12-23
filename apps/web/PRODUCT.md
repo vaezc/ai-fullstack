@@ -10,7 +10,7 @@ web
 
 Primary users are knowledge workers and developers who use an AI assistant daily to ask questions, organize work, query personal documents, and carry persistent communication preferences across conversations.
 
-A secondary audience is engineers and technical interviewers inspecting the underlying full-stack architecture (auth, rate limiting, SSE streaming, RAG citations, HITL checkpoints, and token usage) via an explicit opt-in Developer Mode.
+A secondary audience is engineers and architecture reviewers inspecting the underlying full-stack architecture (auth, rate limiting, SSE streaming, RAG citations, HITL checkpoints, and token usage) via an explicit opt-in Developer Mode.
 
 ## Product Purpose
 

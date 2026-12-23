@@ -178,7 +178,6 @@ apps/api/.venv/bin/python scripts/document_smoke.py
 
 ## 相关文档索引
 
-- 面试回顾与项目复盘指南：[`docs/interview-prep.md`](docs/interview-prep.md)
 - 云端低成本 24×7 部署指南：[`docs/deploy-cloud.md`](docs/deploy-cloud.md)
 - 产品定位与界面约定：[`apps/web/PRODUCT.md`](apps/web/PRODUCT.md)
 - 前后端接口与 SSE 契约：[`packages/shared/README.md`](packages/shared/README.md)

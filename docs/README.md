@@ -2,10 +2,11 @@
 
 欢迎使用 `ai-fullstack` 项目文档。仓库根目录 [`README.md`](../README.md) 提供项目定位、架构与快速启动说明。
 
-## 面试与演示回顾
+## 部署与工程文档
 
-- [面试回顾与项目复盘指南](interview-prep.md)：30 秒 / 2 分钟介绍话术、架构速查、高频深挖 Q&A、实测量化数据与 5 分钟现场演示 Checklist。
 - [云端低成本 24×7 部署指南](deploy-cloud.md)：Vercel + Zeabur/Railway + Neon (`pgvector`) + Upstash Redis 拆分部署步骤与环境变量清单。
+- [Eval 基准与延迟成本报告](benchmarks.md)：70 题评测集、延迟与成本实测记录。
+- [失败链路复盘记录](failure-trace-postmortems.md)：Agent 轨迹异常与修复复盘。
 
 ## 归档说明
 
