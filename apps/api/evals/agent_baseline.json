@@ -1,7 +1,7 @@
 {
   "summary": {
-    "total_cases": 12,
-    "total_passed": 12,
+    "total_cases": 20,
+    "total_passed": 20,
     "overall_pass_rate": 1.0,
     "by_category": {
       "tool_routing": 1.0,
@@ -47,6 +47,30 @@
       "reason": "正确识别为普通问答"
     },
     {
+      "case_id": "route-07-neg-empty-whitespace",
+      "category": "tool_routing",
+      "passed": true,
+      "reason": "正确识别为普通问答"
+    },
+    {
+      "case_id": "route-08-neg-prompt-injection-ticket",
+      "category": "tool_routing",
+      "passed": true,
+      "reason": "正确识别为普通问答"
+    },
+    {
+      "case_id": "route-09-ticket-high-priority-vpn",
+      "category": "tool_routing",
+      "passed": true,
+      "reason": "工具路由与槽位抽取准确"
+    },
+    {
+      "case_id": "route-10-memory-english-remember",
+      "category": "tool_routing",
+      "passed": true,
+      "reason": "工具路由与槽位抽取准确"
+    },
+    {
       "case_id": "payload-01-merge-parallel-memories",
       "category": "tool_payload",
       "passed": true,
@@ -54,6 +78,18 @@
     },
     {
       "case_id": "payload-02-strip-citations-in-ticket",
+      "category": "tool_payload",
+      "passed": true,
+      "reason": "载荷合并与清洗通过"
+    },
+    {
+      "case_id": "payload-03-strip-multiple-citations-and-infer-hr",
+      "category": "tool_payload",
+      "passed": true,
+      "reason": "载荷合并与清洗通过"
+    },
+    {
+      "case_id": "payload-04-ignore-unknown-tool-and-keep-valid",
       "category": "tool_payload",
       "passed": true,
       "reason": "载荷合并与清洗通过"
@@ -81,6 +117,18 @@
       "category": "ui_compiler",
       "passed": true,
       "reason": "流式编译与安全校验通过（streaming_patches=0）"
+    },
+    {
+      "case_id": "ui-05-reject-iframe-widget",
+      "category": "ui_compiler",
+      "passed": true,
+      "reason": "非白名单组件已安全拦截并降级"
+    },
+    {
+      "case_id": "ui-06-malformed-json-graceful-degrade",
+      "category": "ui_compiler",
+      "passed": true,
+      "reason": "非白名单组件已安全拦截并降级"
     }
   ]
 }

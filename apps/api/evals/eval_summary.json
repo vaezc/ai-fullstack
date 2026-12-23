@@ -1,0 +1,38 @@
+{
+  "total_cases": 70,
+  "pillars": {
+    "rag_retrieval": {
+      "cases": 16,
+      "corpus_docs": 14,
+      "vector_only_recall_at_3": 1.0,
+      "hybrid_recall_at_3": 1.0,
+      "hybrid_mrr_at_3": 0.9688,
+      "hybrid_ndcg_at_3": 0.9769
+    },
+    "agent_tool_and_ui": {
+      "cases": 20,
+      "passed": 20,
+      "pass_rate": 1.0,
+      "by_category": {
+        "tool_routing": 1.0,
+        "tool_payload": 1.0,
+        "ui_compiler": 1.0
+      }
+    },
+    "sandbox_state_trajectory_rbac": {
+      "cases": 14,
+      "passed": 14,
+      "pass_rate": 1.0,
+      "state_pass_rate": 1.0,
+      "trajectory_pass_rate": 1.0,
+      "security_pass_rate": 1.0,
+      "mode": "scripted"
+    },
+    "memory_golden": {
+      "cases": 20,
+      "extraction_cases": 10,
+      "reconciliation_cases": 10,
+      "note": "Run `python -m evals.run_memory_eval --mode live` with LLM_API_KEY for live extraction/reconciliation scoring."
+    }
+  }
+}

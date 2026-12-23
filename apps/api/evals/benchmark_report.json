@@ -1,0 +1,75 @@
+{
+  "generated_at": "2026-12-23 06:49:50 UTC",
+  "environment": {
+    "python": "3.12.13",
+    "platform": "Linux x86_64"
+  },
+  "hybrid_rag": [
+    {
+      "corpus_chunks": 14,
+      "iterations": 80,
+      "p50_ms": 0.494,
+      "p95_ms": 0.616,
+      "p99_ms": 0.885,
+      "qps": 1959.9
+    },
+    {
+      "corpus_chunks": 100,
+      "iterations": 80,
+      "p50_ms": 3.223,
+      "p95_ms": 3.635,
+      "p99_ms": 4.161,
+      "qps": 306.8
+    },
+    {
+      "corpus_chunks": 500,
+      "iterations": 80,
+      "p50_ms": 16.696,
+      "p95_ms": 19.358,
+      "p99_ms": 21.431,
+      "qps": 59.0
+    }
+  ],
+  "ui_compiler": {
+    "stream_chars": 426,
+    "chunk_size": 20,
+    "iterations": 200,
+    "p50_ms": 0.501,
+    "p95_ms": 0.66,
+    "p99_ms": 0.949,
+    "qps": 1913.8
+  },
+  "sandbox_pipeline": {
+    "task_count": 14,
+    "rounds": 5,
+    "iterations": 70,
+    "p50_ms": 1.187,
+    "p95_ms": 1.947,
+    "p99_ms": 11.97,
+    "qps": 924.9
+  },
+  "token_cost_profiles": [
+    {
+      "profile": "纯对话问答（无 RAG / 无工具）",
+      "prompt_tokens": 23,
+      "completion_tokens": 220,
+      "total_tokens": 243,
+      "est_cost_per_1k_turns_cny": 1.806
+    },
+    {
+      "profile": "知识库混合检索（RAG Top-3 + 长期记忆）",
+      "prompt_tokens": 101,
+      "completion_tokens": 280,
+      "total_tokens": 381,
+      "est_cost_per_1k_turns_cny": 2.442
+    },
+    {
+      "profile": "ReAct 多步工具 + HITL 工单草拟（含 6 工具 Schema）",
+      "prompt_tokens": 885,
+      "completion_tokens": 340,
+      "total_tokens": 1225,
+      "est_cost_per_1k_turns_cny": 4.49
+    }
+  ],
+  "live_llm": null
+}

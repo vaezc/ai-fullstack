@@ -174,5 +174,5 @@ async def test_chat_stream_emits_ui_patch_and_persists_ui_widgets(
 
 def test_agent_trajectory_golden_eval_passes_100_percent() -> None:
     report = run_agent_eval(load_agent_dataset())
-    assert report["summary"]["total_cases"] == 12
+    assert report["summary"]["total_cases"] >= 20
     assert report["summary"]["overall_pass_rate"] == 1.0

@@ -50,7 +50,20 @@ flowchart LR
 | 文档解析 | PaddleOCR / PaddleX 3.8.0（PP-StructureV3，CPU）、PaddlePaddle 3.3.1、PyMuPDF、Pillow |
 | LLM 与向量 | 任意 OpenAI 兼容 `/chat/completions` 与 `/embeddings`；支持本地 Ollama `embeddinggemma-2`；未配置时回退到带标记的本地模拟流与确定性哈希向量 |
 | 交付与运维 | 多阶段 Dockerfile、Nginx 1.27（SSE 关缓冲）、Docker Compose（开发基础设施与生产容器栈） |
-| 测试与验证 | pytest、Vitest + Testing Library、TypeScript typecheck、Next build、E2E 冒烟脚本、异步压测脚本 |
+| 测试与验证 | pytest、Vitest + Testing Library、TypeScript typecheck、Next build、70 条自动化 Eval 套件、延迟与成本压测脚本 |
+
+## 工程质量与可验证交付物（Evals · Postmortems · Benchmarks）
+
+区别于仅包含 UI 截图的 Demo，本仓库内置三套可复现的工程验证资产：
+
+1. **70 条自动化 Eval 套件（4 大维度一键回归）**：
+   - 入口：`cd apps/api && .venv/bin/python -m evals.run_all_evals`
+   - 覆盖 **RAG 混合检索**（16 条查询 / 14 篇语料，实测 Hybrid `Recall@3 = 100.0%`、`MRR@3 = 96.9%`）、**长期记忆抽取与合并**（20 条黄金用例）、**Agent 工具路由 / Generative UI 流式编译与 XSS 防护**（20 条用例，实测 `20/20`）、以及 **Harbor 风格隔离沙箱终态 / 轨迹 / RBAC-SoD 评测**（14 个场景，实测 `14/14`，支持 `--live` 实调大模型与 `--compare-baseline` 回归拦截）。
+2. **脱敏失败 Trace 排查复盘**：[`docs/failure-trace-postmortems.md`](docs/failure-trace-postmortems.md)
+   - 基于本仓库真实修复提交与可复现 Trace，复盘 **工单 SoD 职责分离缺陷（`8072d3d`）**、**HITL 并发双击重入与行锁幂等（`409`）**、**纯向量检索错误码漏召回与 Hybrid RRF 救回（`a3c4168`）** 三类典型 AI 工程故障。
+3. **端到端延迟与成本压测报告**：[`docs/benchmarks.md`](docs/benchmarks.md)
+   - 入口：`cd apps/api && .venv/bin/python -m evals.run_benchmark`（支持 `--live` 实测线上模型 TTFT）。
+   - 本地实测摘要：Hybrid RAG（100 chunks）P50 `3.223 ms` / P95 `3.635 ms`；`StreamingUiCompiler` P50 `0.501 ms` / `1913.8 ops/s`；Sandbox Agent 全链路 P50 `1.187 ms` / P95 `1.947 ms`；按真实 Prompt + 工具 Schema Token 实测，单轮 ReAct+HITL 对话千次估算成本约 `¥4.49`（缓存未命中基准）。
 
 ## 目录结构
 
