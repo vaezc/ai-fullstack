@@ -158,5 +158,28 @@
       "expect_widget_type": null,
       "expect_streaming_patches": false
     }
+  ],
+  "doc_slicing_and_skill_cases": [
+    {
+      "id": "slice-01-outline-scan-savings",
+      "total_pages": 20,
+      "mode": "outline",
+      "min_token_savings_pct": 60.0
+    },
+    {
+      "id": "slice-02-targeted-table-pages-savings",
+      "total_pages": 20,
+      "mode": "full",
+      "start_page": 14,
+      "end_page": 15,
+      "block_types": ["table"],
+      "min_token_savings_pct": 90.0
+    },
+    {
+      "id": "skill-03-on-demand-prefix-cache-safe",
+      "query": "请帮我核对 PDF 手册第 14 页的跨页报销表格",
+      "has_rag_chunks": true,
+      "expected_skill": "document_slicing_sop"
+    }
   ]
 }

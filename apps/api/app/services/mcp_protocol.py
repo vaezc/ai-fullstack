@@ -23,6 +23,8 @@ from app.services.agent import (
     build_tool_proposal_from_call,
     execute_read_only_tool,
 )
+from app.services.document_slicing import MAX_SLICE_PAGES, read_parsed_document_page_count
+from app.services.skills import BUILTIN_SKILLS, get_skill
 
 MCP_PROTOCOL_VERSION = "2025-03-26"
 MCP_SERVER_INFO = {
@@ -47,6 +49,50 @@ MCP_TOOLS: list[dict[str, Any]] = [
                 },
             },
             "required": ["query"],
+        },
+    },
+    {
+        "name": "inspect_document_slice",
+        "description": (
+            "Progressively inspect a parsed document by page range and block types without stuffing "
+            f"the full file into context. Use mode='outline' to scan pages first, then mode='full' "
+            f"(capped at {MAX_SLICE_PAGES} pages per call) to read specific pages or tables."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "document_id": {
+                    "type": "string",
+                    "description": "UUID of the target document (from workspace://documents or search_knowledge_base).",
+                },
+                "mode": {
+                    "type": "string",
+                    "enum": ["outline", "full"],
+                    "default": "full",
+                    "description": "outline returns per-page block counts & previews; full returns sliced page blocks.",
+                },
+                "start_page": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "1-indexed start page (inclusive, used in full mode).",
+                },
+                "end_page": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": f"1-indexed end page (inclusive, capped at {MAX_SLICE_PAGES} pages).",
+                },
+                "block_types": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional filter such as ['table', 'formula', 'text'].",
+                },
+                "content_layers": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["page_text", "page_image"]},
+                    "description": "Optional content layers; defaults to ['page_text'].",
+                },
+            },
+            "required": ["document_id"],
         },
     },
     {
@@ -215,6 +261,7 @@ async def _read_workspace_resource(*, uri: str, user_id: uuid.UUID) -> dict[str,
                     "filename": d.filename,
                     "status": d.status,
                     "file_size": d.file_size,
+                    "page_count": read_parsed_document_page_count(user_id, d.id),
                     "created_at": d.created_at.isoformat(),
                 }
                 for d in rows
@@ -309,6 +356,7 @@ async def handle_mcp_jsonrpc(
                 "capabilities": {
                     "tools": {"listChanged": False},
                     "resources": {"subscribe": False, "listChanged": False},
+                    "prompts": {"listChanged": False},
                 },
                 "serverInfo": MCP_SERVER_INFO,
             },
@@ -328,6 +376,7 @@ async def handle_mcp_jsonrpc(
 
         tool_alias_map = {
             "search_knowledge_base": "search_knowledge_base",
+            "inspect_document_slice": "inspect_document_slice",
             "list_service_tickets": "list_my_tickets",
             "list_user_memories": "list_my_memories",
         }
@@ -361,5 +410,29 @@ async def handle_mcp_jsonrpc(
         if resource_result is None:
             return _jsonrpc_error(req_id, -32602, f"Unknown resource URI: {uri}")
         return _jsonrpc_result(req_id, resource_result)
+
+    if method == "prompts/list":
+        return _jsonrpc_result(
+            req_id,
+            {"prompts": [skill.to_mcp_prompt() for skill in BUILTIN_SKILLS]},
+        )
+
+    if method == "prompts/get":
+        prompt_name = str(params.get("name") or "").strip()
+        skill = get_skill(prompt_name)
+        if skill is None:
+            return _jsonrpc_error(req_id, -32602, f"Unknown MCP prompt: {prompt_name}")
+        return _jsonrpc_result(
+            req_id,
+            {
+                "description": skill.description,
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": {"type": "text", "text": skill.instructions},
+                    }
+                ],
+            },
+        )
 
     return _jsonrpc_error(req_id, -32601, f"Method not found: {method}")

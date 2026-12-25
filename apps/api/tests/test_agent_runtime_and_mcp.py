@@ -15,8 +15,11 @@ from app.services.context_budget import (
     build_cache_warm_compaction_messages,
     extract_active_compaction_window,
 )
+from app.services.document_parser import ParsedBlock, ParsedDocument
+from app.services.document_slicing import MAX_SLICE_PAGES, slice_parsed_document
 from app.services.llm import LLMStreamChunk, LLMToolCall, LLMUsage
 from app.services.mcp_protocol import MCP_PROTOCOL_VERSION, handle_mcp_jsonrpc
+from app.services.skills import get_skill, select_dynamic_skills
 from app.services.rag import (
     RetrievedChunk,
     fuse_rrf,
@@ -573,6 +576,7 @@ async def test_mcp_jsonrpc_protocol_lifecycle_and_tool_dispatch(
     tool_names = [t["name"] for t in tools_res["result"]["tools"]]  # type: ignore[index]
     assert set(tool_names) == {
         "search_knowledge_base",
+        "inspect_document_slice",
         "list_service_tickets",
         "list_user_memories",
         "propose_service_ticket",
@@ -622,3 +626,177 @@ async def test_mcp_jsonrpc_protocol_lifecycle_and_tool_dispatch(
     )
     assert unknown_res is not None
     assert unknown_res["error"]["code"] == -32601
+
+
+def test_document_slicing_outline_full_cap_and_token_savings() -> None:
+    blocks = []
+    for page in range(1, 21):
+        blocks.append(
+            ParsedBlock(
+                page_number=page,
+                block_type="text",
+                content=f"第 {page} 页正文条款与制度说明。" + ("详细合规细则与流程要求。" * 50),
+            )
+        )
+        if page in {14, 15}:
+            blocks.append(
+                ParsedBlock(
+                    page_number=page,
+                    block_type="table",
+                    content=f"| 城市级别 | 第{page}页住宿上限 | 餐补 |\n| 一线 | 650元/晚 | 120元/天 |",
+                )
+            )
+    parsed = ParsedDocument(parser="mineru", page_count=20, blocks=blocks)
+    doc_id = str(uuid.uuid4())
+
+    # 1. Outline scan should be tiny compared to stuffing all 20 pages.
+    outline = slice_parsed_document(
+        parsed,
+        document_id=doc_id,
+        filename="employee-handbook.pdf",
+        mode="outline",
+    )
+    assert outline["mode"] == "outline"
+    assert outline["total_pages"] == 20
+    assert len(outline["pages"]) == 20
+    assert outline["pages"][13]["block_counts"]["table"] == 1
+    assert outline["token_savings_pct"] >= 60.0
+
+    # 2. Targeted table-only slice on pages 14-15 saves >90% tokens.
+    table_slice = slice_parsed_document(
+        parsed,
+        document_id=doc_id,
+        filename="employee-handbook.pdf",
+        mode="full",
+        start_page=14,
+        end_page=15,
+        block_types=["table"],
+        content_layers=["page_text", "page_image"],
+    )
+    assert table_slice["returned_range"] == [14, 15]
+    assert table_slice["truncated_by_page_limit"] is False
+    assert all(
+        blk["block_type"] == "table"
+        for p in table_slice["pages"]
+        for blk in p["blocks"]
+    )
+    assert table_slice["token_savings_pct"] >= 90.0
+    assert table_slice["degraded_content_layers"] == ["page_image"]
+
+    # 3. Hard page cap prevents context blowup when requesting 1..20.
+    capped = slice_parsed_document(
+        parsed,
+        document_id=doc_id,
+        filename="employee-handbook.pdf",
+        mode="full",
+        start_page=1,
+        end_page=20,
+    )
+    assert capped["returned_range"] == [1, MAX_SLICE_PAGES]
+    assert capped["truncated_by_page_limit"] is True
+
+
+def test_dynamic_skills_inject_into_tail_without_breaking_prefix_cache() -> None:
+    base_system = "You are an enterprise IT/HR assistant."
+    stable_history = [
+        {"role": "user", "content": "你好"},
+        {"role": "assistant", "content": "你好，请问有什么需要帮忙？"},
+    ]
+
+    # Turn 1: document slicing intent triggers document_slicing_sop
+    doc_skills = select_dynamic_skills("帮我看一下 PDF 手册第 14 页的跨页表格", has_rag_chunks=True)
+    assert [s.name for s in doc_skills][:1] == ["document_slicing_sop"]
+
+    # Turn 2: ticket intent triggers service_ticket_triage
+    ticket_skills = select_dynamic_skills("VPN 报错帮我提个工单", has_rag_chunks=False)
+    assert "service_ticket_triage" in [s.name for s in ticket_skills]
+
+    msgs_a, _, _, report_a = assemble_budgeted_context(
+        system_prompt=base_system,
+        memories=[],
+        rag_chunks=[],
+        history_messages=[*stable_history, {"role": "user", "content": "看第 14 页表格"}],
+        max_context_tokens=4000,
+        dynamic_skills=doc_skills,
+    )
+    msgs_b, _, _, report_b = assemble_budgeted_context(
+        system_prompt=base_system,
+        memories=[],
+        rag_chunks=[],
+        history_messages=[*stable_history, {"role": "user", "content": "提 VPN 工单"}],
+        max_context_tokens=4000,
+        dynamic_skills=ticket_skills,
+    )
+
+    # Static prefix [system_prompt + older_history] stays byte-for-byte identical despite different skills.
+    assert msgs_a[:3] == msgs_b[:3]
+    assert report_a.static_prefix_tokens == report_b.static_prefix_tokens
+    assert "document_slicing_sop" in report_a.loaded_skills
+    assert "service_ticket_triage" in report_b.loaded_skills
+    assert report_a.skill_tokens > 0
+    assert get_skill("document_slicing_sop") is not None
+
+
+@pytest.mark.asyncio
+async def test_mcp_prompts_and_document_slice_dispatch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    uid = uuid.uuid4()
+    settings = Settings()
+
+    prompts_res = await handle_mcp_jsonrpc(
+        {"jsonrpc": "2.0", "id": 10, "method": "prompts/list", "params": {}},
+        user_id=uid,
+        settings=settings,
+    )
+    assert prompts_res is not None
+    prompt_names = {p["name"] for p in prompts_res["result"]["prompts"]}
+    assert {"document_slicing_sop", "service_ticket_triage", "generative_ui_contract"} <= prompt_names
+
+    get_res = await handle_mcp_jsonrpc(
+        {
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "prompts/get",
+            "params": {"name": "document_slicing_sop"},
+        },
+        user_id=uid,
+        settings=settings,
+    )
+    assert get_res is not None
+    assert "inspect_document_slice" in get_res["result"]["messages"][0]["content"]["text"]
+
+    async def fake_read_tool(**kwargs):
+        assert kwargs["tool_name"] == "inspect_document_slice"
+        args = json.loads(kwargs["raw_arguments"])
+        assert args["start_page"] == 14
+        return ToolExecutionResult(
+            tool_name="inspect_document_slice",
+            status="completed",
+            summary="已切片精读 P14-P15",
+            output_json=json.dumps(
+                {"mode": "full", "returned_range": [14, 15], "token_savings_pct": 91.5},
+                ensure_ascii=False,
+            ),
+            duration_ms=2.5,
+        )
+
+    monkeypatch.setattr("app.services.mcp_protocol.execute_read_only_tool", fake_read_tool)
+
+    slice_res = await handle_mcp_jsonrpc(
+        {
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "tools/call",
+            "params": {
+                "name": "inspect_document_slice",
+                "arguments": {"document_id": str(uuid.uuid4()), "start_page": 14, "end_page": 15},
+            },
+        },
+        user_id=uid,
+        settings=settings,
+    )
+    assert slice_res is not None
+    assert slice_res["result"]["isError"] is False
+    payload = json.loads(slice_res["result"]["content"][0]["text"])
+    assert payload["token_savings_pct"] == 91.5

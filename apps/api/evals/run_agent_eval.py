@@ -20,6 +20,10 @@ if str(_API_ROOT) not in sys.path:
     sys.path.insert(0, str(_API_ROOT))
 
 from app.services.agent import build_tool_proposal_from_calls, detect_hitl_tool_proposal
+from app.services.context_budget import assemble_budgeted_context
+from app.services.document_parser import ParsedBlock, ParsedDocument
+from app.services.document_slicing import slice_parsed_document
+from app.services.skills import select_dynamic_skills
 from app.services.ui_compiler import StreamingUiCompiler
 
 DEFAULT_AGENT_DATASET_PATH = Path(__file__).resolve().parent / "agent_trajectory_golden.json"
@@ -118,10 +122,93 @@ def run_agent_eval(dataset: dict[str, Any]) -> dict[str, Any]:
             reason = f"流式编译与安全校验通过（streaming_patches={streaming_patch_count}）"
         results.append(AgentEvalCaseResult(case["id"], "ui_compiler", passed, reason))
 
+    # 4. Progressive Document Slicing & Prefix-Cache-Safe On-Demand Skills
+    for case in dataset.get("doc_slicing_and_skill_cases", []):
+        if "expected_skill" in case:
+            selected = select_dynamic_skills(
+                case["query"],
+                has_rag_chunks=bool(case.get("has_rag_chunks", False)),
+            )
+            names = [s.name for s in selected]
+            base_msgs, _, _, base_report = assemble_budgeted_context(
+                system_prompt="You are an enterprise assistant.",
+                memories=[],
+                rag_chunks=[],
+                history_messages=[
+                    {"role": "user", "content": "历史问题"},
+                    {"role": "assistant", "content": "历史回答"},
+                    {"role": "user", "content": case["query"]},
+                ],
+                max_context_tokens=4000,
+                dynamic_skills=[],
+            )
+            skill_msgs, _, _, skill_report = assemble_budgeted_context(
+                system_prompt="You are an enterprise assistant.",
+                memories=[],
+                rag_chunks=[],
+                history_messages=[
+                    {"role": "user", "content": "历史问题"},
+                    {"role": "assistant", "content": "历史回答"},
+                    {"role": "user", "content": case["query"]},
+                ],
+                max_context_tokens=4000,
+                dynamic_skills=selected,
+            )
+            prefix_intact = (
+                base_msgs[:3] == skill_msgs[:3]
+                and base_report.static_prefix_tokens == skill_report.static_prefix_tokens
+            )
+            passed = case["expected_skill"] in names and prefix_intact
+            reason = (
+                f"按需命中 {names} 且静态前缀 100% 保持一致（skill_tokens={skill_report.skill_tokens}）"
+                if passed
+                else f"Skill 命中或前缀校验失败：selected={names}, prefix_intact={prefix_intact}"
+            )
+            results.append(AgentEvalCaseResult(case["id"], "doc_slicing_and_skills", passed, reason))
+            continue
+
+        total_pages = int(case.get("total_pages", 20))
+        blocks = []
+        for page in range(1, total_pages + 1):
+            blocks.append(
+                ParsedBlock(
+                    page_number=page,
+                    block_type="text",
+                    content=f"第 {page} 页制度正文。" + ("条款说明与合规要求细节。" * 50),
+                )
+            )
+            if page in {14, 15}:
+                blocks.append(
+                    ParsedBlock(
+                        page_number=page,
+                        block_type="table",
+                        content=f"| 级别 | 第{page}页标准 |\n| 一线 | 650元/晚 |",
+                    )
+                )
+        parsed = ParsedDocument(parser="mineru", page_count=total_pages, blocks=blocks)
+        sliced = slice_parsed_document(
+            parsed,
+            document_id="eval-doc-001",
+            filename="handbook.pdf",
+            mode=str(case.get("mode", "full")),
+            start_page=case.get("start_page"),
+            end_page=case.get("end_page"),
+            block_types=case.get("block_types"),
+        )
+        min_savings = float(case.get("min_token_savings_pct", 50.0))
+        actual_savings = float(sliced["token_savings_pct"])
+        passed = actual_savings >= min_savings
+        reason = (
+            f"mode={sliced['mode']} 节省 {actual_savings}% token（{sliced['returned_tokens']}/{sliced['full_document_tokens']}）"
+            if passed
+            else f"token 节省不足：期望 >= {min_savings}%，实际 {actual_savings}%"
+        )
+        results.append(AgentEvalCaseResult(case["id"], "doc_slicing_and_skills", passed, reason))
+
     total = len(results)
     passed_count = sum(1 for r in results if r.passed)
     by_category: dict[str, float] = {}
-    for cat in ("tool_routing", "tool_payload", "ui_compiler"):
+    for cat in ("tool_routing", "tool_payload", "ui_compiler", "doc_slicing_and_skills"):
         cat_items = [r for r in results if r.category == cat]
         by_category[cat] = round(
             sum(1 for r in cat_items if r.passed) / max(1, len(cat_items)), 4

@@ -1,12 +1,13 @@
 {
   "summary": {
-    "total_cases": 20,
-    "total_passed": 20,
+    "total_cases": 23,
+    "total_passed": 23,
     "overall_pass_rate": 1.0,
     "by_category": {
       "tool_routing": 1.0,
       "tool_payload": 1.0,
-      "ui_compiler": 1.0
+      "ui_compiler": 1.0,
+      "doc_slicing_and_skills": 1.0
     }
   },
   "results": [
@@ -129,6 +130,24 @@
       "category": "ui_compiler",
       "passed": true,
       "reason": "非白名单组件已安全拦截并降级"
+    },
+    {
+      "case_id": "slice-01-outline-scan-savings",
+      "category": "doc_slicing_and_skills",
+      "passed": true,
+      "reason": "mode=outline 节省 79.4% token（634/3074）"
+    },
+    {
+      "case_id": "slice-02-targeted-table-pages-savings",
+      "category": "doc_slicing_and_skills",
+      "passed": true,
+      "reason": "mode=full 节省 99.5% token（16/3074）"
+    },
+    {
+      "case_id": "skill-03-on-demand-prefix-cache-safe",
+      "category": "doc_slicing_and_skills",
+      "passed": true,
+      "reason": "按需命中 ['document_slicing_sop', 'service_ticket_triage'] 且静态前缀 100% 保持一致（skill_tokens=118）"
     }
   ]
 }

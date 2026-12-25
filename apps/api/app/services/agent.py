@@ -11,7 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.db.session import async_session_factory
 from app.models import ServiceTicket, UserMemory
+from app.services.document_slicing import MAX_SLICE_PAGES, load_and_slice_document
 from app.services.rag import RAGError, build_citation_preview, embed_texts, search_user_chunks
+from app.services.skills import get_skill, list_available_skills
 
 
 @dataclass(slots=True)
@@ -41,7 +43,13 @@ class ToolExecutionResult:
 
 
 READ_ONLY_TOOL_NAMES = frozenset(
-    {"search_knowledge_base", "list_my_tickets", "list_my_memories"}
+    {
+        "search_knowledge_base",
+        "inspect_document_slice",
+        "load_skill",
+        "list_my_tickets",
+        "list_my_memories",
+    }
 )
 HITL_WRITE_TOOL_NAMES = frozenset(
     {"save_user_memory", "save_knowledge_note", "create_service_ticket"}
@@ -139,6 +147,7 @@ READ_ONLY_TOOLS_SCHEMA: list[dict[str, Any]] = [
             "description": (
                 "【只读工具】按关键词或语义问题主动检索当前用户的个人/企业知识库（混合检索：pgvector + BM25 RRF）。"
                 "当需要查询公司制度、报销标准、故障错误码或上传文档细节，且当前上下文尚未包含足够依据时调用。"
+                "命中后会返回 document_id 与 page_number；若表格或条款跨页截断，可紧接着调用 inspect_document_slice 精读相邻页。"
             ),
             "parameters": {
                 "type": "object",
@@ -212,6 +221,71 @@ READ_ONLY_TOOLS_SCHEMA: list[dict[str, Any]] = [
                         "maximum": 10,
                         "description": "最多返回条数，默认 5。",
                     },
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "inspect_document_slice",
+            "description": (
+                "【只读工具】按页码范围与版面层渐进式查看已解析文档（避免整篇文档塞爆上下文）。"
+                f"支持两阶段查看：先用 mode='outline' 扫描每页块统计与摘要，再用 mode='full' 精读指定页（单次上限 {MAX_SLICE_PAGES} 页）。"
+                "可通过 block_types=['table'] 或 ['formula'] 只提取表格/公式。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "document_id": {
+                        "type": "string",
+                        "description": "目标文档 UUID（来自 search_knowledge_base 命中结果或文档列表）。",
+                    },
+                    "mode": {
+                        "type": "string",
+                        "enum": ["outline", "full"],
+                        "description": "outline 返回逐页目录与摘要；full 返回指定页码范围正文（默认 full）。",
+                    },
+                    "start_page": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "1-indexed 起始页码（mode='full' 时使用）。",
+                    },
+                    "end_page": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": f"1-indexed 结束页码（含，单次最多返回 {MAX_SLICE_PAGES} 页）。",
+                    },
+                    "block_types": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "可选版面块过滤，如 ['table', 'formula', 'text']。",
+                    },
+                    "content_layers": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": ["page_text", "page_image"]},
+                        "description": "可选内容层，默认 ['page_text']。",
+                    },
+                },
+                "required": ["document_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "load_skill",
+            "description": (
+                "【只读工具】按需加载任务级 SOP 规范（document_slicing_sop / service_ticket_triage / generative_ui_contract），"
+                "或传空 name 获取可用 Skill 目录。仅在不确定某类任务流程或输出契约时按需调用。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "要加载的 Skill 名称；留空返回可用列表。",
+                    }
                 },
             },
         },
@@ -592,8 +666,10 @@ async def execute_read_only_tool(
                     "embedding_provider": provider,
                     "hits": [
                         {
+                            "document_id": str(c.document_id),
                             "filename": c.filename,
                             "page_number": c.page_number,
+                            "block_type": c.block_type,
                             "score": c.score,
                             "content": c.content,
                         }
@@ -691,6 +767,98 @@ async def execute_read_only_tool(
                     status="completed",
                     summary=summary,
                     output_json=json.dumps({"count": len(items), "memories": items}, ensure_ascii=False),
+                    duration_ms=elapsed,
+                )
+
+            if tool_name == "inspect_document_slice":
+                document_id = str(args.get("document_id") or "").strip()
+                mode = str(args.get("mode") or "full").strip().lower()
+                raw_start = args.get("start_page")
+                raw_end = args.get("end_page")
+                start_page = int(raw_start) if raw_start is not None else None
+                end_page = int(raw_end) if raw_end is not None else None
+                block_types = args.get("block_types") if isinstance(args.get("block_types"), list) else None
+                content_layers = (
+                    args.get("content_layers") if isinstance(args.get("content_layers"), list) else None
+                )
+                sliced, err_code = await load_and_slice_document(
+                    session=tool_session,
+                    user_id=user_id,
+                    document_id=document_id,
+                    start_page=start_page,
+                    end_page=end_page,
+                    block_types=block_types,
+                    mode=mode,
+                    content_layers=content_layers,
+                )
+                elapsed = round((time.perf_counter() - started) * 1000, 1)
+                if err_code is not None or sliced is None:
+                    return ToolExecutionResult(
+                        tool_name=tool_name,
+                        status="error",
+                        summary=f"文档切片读取失败：{err_code}",
+                        output_json=json.dumps({"error": err_code or "slice_failed"}, ensure_ascii=False),
+                        duration_ms=elapsed,
+                    )
+                if sliced["mode"] == "outline":
+                    summary = (
+                        f"已扫描《{sliced['filename']}》共 {sliced['total_pages']} 页目录"
+                        f"（节省 {sliced['token_savings_pct']}% token）"
+                    )
+                else:
+                    r = sliced.get("returned_range") or []
+                    range_label = f"P{r[0]}-P{r[1]}" if len(r) == 2 else "空范围"
+                    summary = (
+                        f"已切片精读《{sliced['filename']}》{range_label}/{sliced['total_pages']} 页"
+                        f"（节省 {sliced['token_savings_pct']}% token）"
+                    )
+                return ToolExecutionResult(
+                    tool_name=tool_name,
+                    status="completed",
+                    summary=summary,
+                    output_json=json.dumps(sliced, ensure_ascii=False),
+                    duration_ms=elapsed,
+                )
+
+            if tool_name == "load_skill":
+                skill_name = str(args.get("name") or "").strip()
+                elapsed = round((time.perf_counter() - started) * 1000, 1)
+                if not skill_name:
+                    catalog = list_available_skills()
+                    return ToolExecutionResult(
+                        tool_name=tool_name,
+                        status="completed",
+                        summary=f"返回 {len(catalog)} 个可用 Skill 目录",
+                        output_json=json.dumps({"skills": catalog}, ensure_ascii=False),
+                        duration_ms=elapsed,
+                    )
+                skill = get_skill(skill_name)
+                if skill is None:
+                    return ToolExecutionResult(
+                        tool_name=tool_name,
+                        status="error",
+                        summary=f"未找到 Skill：{skill_name}",
+                        output_json=json.dumps(
+                            {
+                                "error": f"unknown_skill:{skill_name}",
+                                "available": [s["name"] for s in list_available_skills()],
+                            },
+                            ensure_ascii=False,
+                        ),
+                        duration_ms=elapsed,
+                    )
+                return ToolExecutionResult(
+                    tool_name=tool_name,
+                    status="completed",
+                    summary=f"已按需加载 Skill：{skill.name}",
+                    output_json=json.dumps(
+                        {
+                            "name": skill.name,
+                            "title": skill.title,
+                            "instructions": skill.instructions,
+                        },
+                        ensure_ascii=False,
+                    ),
                     duration_ms=elapsed,
                 )
 

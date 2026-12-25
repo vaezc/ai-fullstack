@@ -4,7 +4,7 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from app.core.config import Settings
@@ -13,6 +13,7 @@ from app.models import Message
 from app.services.agent import RetrievedMemory, build_memory_context
 from app.services.llm import estimate_tokens, stream_chat_completion
 from app.services.rag import RetrievedChunk, build_rag_context
+from app.services.skills import AgentSkill, build_skills_context
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +47,8 @@ class ContextBudgetReport:
     compaction_summary_tokens: int = 0
     has_summary: bool = False
     needs_compaction: bool = False
+    skill_tokens: int = 0
+    loaded_skills: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -101,6 +104,7 @@ def assemble_budgeted_context(
     rag_ratio: float = 0.38,
     conversation_summary: str | None = None,
     compaction_watermark: float = DEFAULT_COMPACTION_WATERMARK,
+    dynamic_skills: list[AgentSkill] | None = None,
 ) -> tuple[
     list[dict[str, Any]],
     list[RetrievedChunk],
@@ -183,6 +187,26 @@ def assemble_budgeted_context(
     if selected_chunks:
         remaining_for_context = max(0, remaining_for_context - rag_tokens)
 
+    # 2b. Select on-demand dynamic skills within a small budget cap (placed in dynamic tail later
+    #     so static [system_prompt + summary + older_history] stays byte-for-byte identical).
+    selected_skills: list[AgentSkill] = []
+    skill_tokens = 0
+    skill_block = ""
+    if dynamic_skills:
+        skill_cap = min(remaining_for_context, max(96, int(budget * 0.12)))
+        for skill in dynamic_skills:
+            candidate = [*selected_skills, skill]
+            block = build_skills_context(candidate)
+            toks = _msg_tokens(block)
+            if toks <= skill_cap:
+                selected_skills.append(skill)
+                skill_tokens = toks
+                skill_block = block
+            else:
+                break
+        if selected_skills:
+            remaining_for_context = max(0, remaining_for_context - skill_tokens)
+
     # 3. Fill remaining budget with newest-first older history turns (placed BEFORE dynamic tail).
     kept_older_reversed: list[dict[str, str]] = []
     older_tokens = 0
@@ -201,6 +225,8 @@ def assemble_budgeted_context(
 
     # 4. Append per-turn dynamic context AFTER stable history to preserve Prefix Cache.
     dynamic_parts: list[str] = []
+    if skill_block:
+        dynamic_parts.append(skill_block)
     if memory_block:
         dynamic_parts.append(memory_block)
     if rag_block:
@@ -214,7 +240,7 @@ def assemble_budgeted_context(
 
     history_tokens = older_tokens + latest_tokens
     static_prefix_tokens = system_tokens + compaction_summary_tokens + older_tokens
-    dynamic_tail_tokens = memory_tokens + rag_tokens + latest_tokens
+    dynamic_tail_tokens = skill_tokens + memory_tokens + rag_tokens + latest_tokens
     used_tokens = static_prefix_tokens + dynamic_tail_tokens
     utilization = round(min(100.0, (used_tokens / budget) * 100.0), 1)
     prefix_cache_eligible_pct = (
@@ -242,6 +268,8 @@ def assemble_budgeted_context(
         compaction_summary_tokens=compaction_summary_tokens,
         has_summary=compaction_summary_tokens > 0,
         needs_compaction=needs_compaction,
+        skill_tokens=skill_tokens,
+        loaded_skills=[s.name for s in selected_skills],
     )
     return prompt_messages, selected_chunks, selected_memories, report
 

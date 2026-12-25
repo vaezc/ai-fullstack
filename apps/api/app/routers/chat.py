@@ -56,6 +56,7 @@ from app.services.llm import (
 )
 from app.services.memory_writer import schedule_memory_consolidation
 from app.services.rag import RAGError, build_citation_preview, search_user_chunks
+from app.services.skills import select_dynamic_skills
 from app.services.ui_compiler import UI_WIDGET_SYSTEM_GUIDANCE, StreamingUiCompiler
 
 router = APIRouter(prefix="/conversations", tags=["chat"])
@@ -308,6 +309,7 @@ async def _assemble_prompt_context(
             matched_chunks = []
 
     full_system_prompt = f"{settings.llm_system_prompt}\n\n{UI_WIDGET_SYSTEM_GUIDANCE}"
+    dynamic_skills = select_dynamic_skills(query, has_rag_chunks=bool(matched_chunks))
     prompt_messages, selected_chunks, selected_memories, budget_report = assemble_budgeted_context(
         system_prompt=full_system_prompt,
         memories=recalled_memories,
@@ -315,6 +317,7 @@ async def _assemble_prompt_context(
         history_messages=history_dicts,
         max_context_tokens=settings.llm_max_context_tokens,
         conversation_summary=conversation_summary,
+        dynamic_skills=dynamic_skills,
     )
     budget_dict = budget_report.to_dict()
     record_step(
@@ -322,6 +325,7 @@ async def _assemble_prompt_context(
         statement=(
             f"used={budget_report.used_tokens}/{budget_report.max_tokens} "
             f"prefix_cache_pct={budget_report.prefix_cache_eligible_pct}% "
+            f"skills={budget_report.loaded_skills} "
             f"needs_compaction={budget_report.needs_compaction} "
             f"dropped_history={budget_report.dropped_history_count} "
             f"dropped_rag={budget_report.dropped_rag_count}"
